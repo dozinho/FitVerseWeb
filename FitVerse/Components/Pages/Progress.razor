@@ -1,0 +1,607 @@
+@page "/progress"
+@rendermode InteractiveServer
+@inject NavigationManager NavigationManager
+@inject IJSRuntime JSRuntime
+@inject IDbContextFactory<ApplicationDbContext> DbContextFactory
+@inject UserSessionService UserSession
+@using FitVerse.Data
+@using FitVerse.Models
+@using Microsoft.EntityFrameworkCore
+
+<PageTitle>Progress Tracker - FitVerse</PageTitle>
+
+<div class="progress-container">
+    <div class="progress-content">
+        <div class="header-frame">
+            <h2>Progress Tracker</h2>
+        </div>
+
+        @if (!string.IsNullOrEmpty(errorMessage))
+        {
+            <div class="alert alert-danger">@errorMessage</div>
+        }
+
+        @if (currentProgress != null)
+        {
+            <div class="progress-info">
+                <div class="info-item">
+                    <span class="info-label">Current Weight:</span>
+                    <span class="info-value">@(currentProgress.CurrentWeight?.ToString("F1") ?? "Not set") kg</span>
+                </div>
+                <div class="info-item">
+                    <span class="info-label">Goal Weight:</span>
+                    <span class="info-value">@(currentProgress.GoalWeight?.ToString("F1") ?? "Not set") kg</span>
+                </div>
+                <div class="info-item">
+                    <span class="info-label">Workout Streak:</span>
+                    <span class="info-value">@currentProgress.WorkoutStreak days</span>
+                </div>
+                <div class="info-item">
+                    <span class="info-label">Calories Burned This Week:</span>
+                    <span class="info-value">@currentProgress.CaloriesBurnedThisWeek kcal</span>
+                </div>
+                @if (!string.IsNullOrEmpty(currentProgress.Notes))
+                {
+                    <div class="info-item notes">
+                        <span class="info-label">Notes:</span>
+                        <span class="info-value">@currentProgress.Notes</span>
+                    </div>
+                }
+                <div class="info-item">
+                    <span class="info-label">Last Updated:</span>
+                    <span class="info-value">@currentProgress.ProgressDate.ToString("MMM dd, yyyy")</span>
+                </div>
+            </div>
+
+            <div class="progress-actions">
+                <button class="btn btn-edit" @onclick="ShowEditModal">Edit Progress</button>
+                <button class="btn btn-delete" @onclick="DeleteProgressAsync">Delete Progress</button>
+            </div>
+        }
+        else
+        {
+            <div class="progress-info">
+                <p class="no-progress">No progress data yet. Create your first progress entry below!</p>
+            </div>
+        }
+
+        <div class="add-form">
+            <h3>@(currentProgress != null ? "Update" : "Create") Progress Entry</h3>
+            <input type="number" step="0.1" class="form-control" @bind="currentWeight" @bind:event="oninput" placeholder="Current Weight (kg)" />
+            <input type="number" step="0.1" class="form-control" @bind="goalWeight" @bind:event="oninput" placeholder="Goal Weight (kg)" />
+            <input type="number" class="form-control" @bind="workoutStreak" @bind:event="oninput" placeholder="Workout Streak (days)" />
+            <input type="number" class="form-control" @bind="caloriesBurned" @bind:event="oninput" placeholder="Calories Burned This Week" />
+            <textarea class="form-control" @bind="notes" @bind:event="oninput" placeholder="Notes (optional)"></textarea>
+            <button class="btn btn-add" @onclick="OnSaveProgressClicked">@(currentProgress != null ? "Update" : "Create") Progress</button>
+        </div>
+
+        <div class="progress-history">
+            <h3>Progress History</h3>
+            @if (progressHistory.Any())
+            {
+                <div class="history-list">
+                    @foreach (var entry in progressHistory.OrderByDescending(p => p.ProgressDate))
+                    {
+                        <div class="history-item">
+                            <div class="history-date">@entry.ProgressDate.ToString("MMM dd, yyyy")</div>
+                            <div class="history-details">
+                                <span>Weight: @(entry.CurrentWeight?.ToString("F1") ?? "N/A") kg</span>
+                                <span>Goal: @(entry.GoalWeight?.ToString("F1") ?? "N/A") kg</span>
+                                <span>Streak: @entry.WorkoutStreak days</span>
+                                <span>Calories: @entry.CaloriesBurnedThisWeek kcal</span>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+            else
+            {
+                <p class="no-items">No history available.</p>
+            }
+        </div>
+
+        <button class="btn btn-back" @onclick="OnBackClicked">Back to Home</button>
+    </div>
+</div>
+
+@if (showEditModal && currentProgress != null)
+{
+    <div class="modal-backdrop">
+        <div class="modal-card">
+            <h3>Edit Progress</h3>
+            @if (!string.IsNullOrEmpty(editErrorMessage))
+            {
+                <div class="alert alert-danger">@editErrorMessage</div>
+            }
+            <input type="number" step="0.1" class="form-control" placeholder="Current Weight (kg)" @bind="editCurrentWeight" />
+            <input type="number" step="0.1" class="form-control" placeholder="Goal Weight (kg)" @bind="editGoalWeight" />
+            <input type="number" class="form-control" placeholder="Workout Streak (days)" @bind="editWorkoutStreak" />
+            <input type="number" class="form-control" placeholder="Calories Burned This Week" @bind="editCaloriesBurned" />
+            <textarea class="form-control" placeholder="Notes (optional)" @bind="editNotes"></textarea>
+            <div class="modal-actions">
+                <button class="btn btn-secondary" @onclick="CloseEditModal">Cancel</button>
+                <button class="btn btn-primary" @onclick="SaveProgressChangesAsync">Save Changes</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private UserProgress? currentProgress;
+    private List<UserProgress> progressHistory = new();
+    private decimal? currentWeight;
+    private decimal? goalWeight;
+    private int workoutStreak = 0;
+    private int caloriesBurned = 0;
+    private string notes = "";
+    private string errorMessage = "";
+    private bool showEditModal = false;
+    private decimal? editCurrentWeight;
+    private decimal? editGoalWeight;
+    private int editWorkoutStreak = 0;
+    private int editCaloriesBurned = 0;
+    private string editNotes = "";
+    private string editErrorMessage = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadProgressAsync();
+    }
+
+    private async Task LoadProgressAsync()
+    {
+        try
+        {
+            var userId = UserSession.GetProperty<int?>("UserId");
+            if (!userId.HasValue)
+            {
+                errorMessage = "Please log in to view progress.";
+                return;
+            }
+
+            await using var context = await DbContextFactory.CreateDbContextAsync();
+            
+            // Load most recent progress entry as current
+            currentProgress = await context.UserProgress
+                .AsNoTracking()
+                .Where(p => p.UserId == userId.Value)
+                .OrderByDescending(p => p.ProgressDate)
+                .FirstOrDefaultAsync();
+
+            // Load all progress history
+            progressHistory = await context.UserProgress
+                .AsNoTracking()
+                .Where(p => p.UserId == userId.Value)
+                .OrderByDescending(p => p.ProgressDate)
+                .ToListAsync();
+
+            if (currentProgress != null)
+            {
+                currentWeight = currentProgress.CurrentWeight;
+                goalWeight = currentProgress.GoalWeight;
+                workoutStreak = currentProgress.WorkoutStreak;
+                caloriesBurned = currentProgress.CaloriesBurnedThisWeek;
+                notes = currentProgress.Notes ?? "";
+            }
+
+            errorMessage = "";
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Failed to load progress: {ex.Message}";
+        }
+    }
+
+    private async Task OnSaveProgressClicked()
+    {
+        var userId = UserSession.GetProperty<int?>("UserId");
+        if (!userId.HasValue)
+        {
+            await JSRuntime.InvokeVoidAsync("alert", "Please log in to save progress.");
+            return;
+        }
+
+        try
+        {
+            await using var context = await DbContextFactory.CreateDbContextAsync();
+            
+            if (currentProgress != null)
+            {
+                // Update existing progress
+                var entity = await context.UserProgress.FirstOrDefaultAsync(p => p.Id == currentProgress.Id && p.UserId == userId.Value);
+                if (entity != null)
+                {
+                    entity.CurrentWeight = currentWeight;
+                    entity.GoalWeight = goalWeight;
+                    entity.WorkoutStreak = workoutStreak;
+                    entity.CaloriesBurnedThisWeek = caloriesBurned;
+                    entity.Notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim();
+                    entity.ProgressDate = DateTime.UtcNow;
+                    await context.SaveChangesAsync();
+                    await JSRuntime.InvokeVoidAsync("alert", "Progress updated successfully!");
+                }
+            }
+            else
+            {
+                // Create new progress entry
+                var progress = new UserProgress
+                {
+                    UserId = userId.Value,
+                    CurrentWeight = currentWeight,
+                    GoalWeight = goalWeight,
+                    WorkoutStreak = workoutStreak,
+                    CaloriesBurnedThisWeek = caloriesBurned,
+                    Notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim(),
+                    ProgressDate = DateTime.UtcNow
+                };
+                context.UserProgress.Add(progress);
+                await context.SaveChangesAsync();
+                await JSRuntime.InvokeVoidAsync("alert", "Progress created successfully!");
+            }
+
+            await LoadProgressAsync();
+        }
+        catch (Exception ex)
+        {
+            await JSRuntime.InvokeVoidAsync("alert", $"Failed to save progress: {ex.Message}");
+        }
+    }
+
+    private void ShowEditModal()
+    {
+        if (currentProgress == null) return;
+        editCurrentWeight = currentProgress.CurrentWeight;
+        editGoalWeight = currentProgress.GoalWeight;
+        editWorkoutStreak = currentProgress.WorkoutStreak;
+        editCaloriesBurned = currentProgress.CaloriesBurnedThisWeek;
+        editNotes = currentProgress.Notes ?? "";
+        editErrorMessage = "";
+        showEditModal = true;
+    }
+
+    private void CloseEditModal()
+    {
+        showEditModal = false;
+        editCurrentWeight = null;
+        editGoalWeight = null;
+        editWorkoutStreak = 0;
+        editCaloriesBurned = 0;
+        editNotes = "";
+        editErrorMessage = "";
+    }
+
+    private async Task SaveProgressChangesAsync()
+    {
+        if (currentProgress == null)
+        {
+            editErrorMessage = "No progress entry selected.";
+            return;
+        }
+
+        var userId = UserSession.GetProperty<int?>("UserId");
+        if (!userId.HasValue || currentProgress.UserId != userId.Value)
+        {
+            editErrorMessage = "You can only edit your own progress.";
+            return;
+        }
+
+        try
+        {
+            await using var context = await DbContextFactory.CreateDbContextAsync();
+            var entity = await context.UserProgress.FirstOrDefaultAsync(p => p.Id == currentProgress.Id && p.UserId == userId.Value);
+            if (entity == null)
+            {
+                editErrorMessage = "Progress entry no longer exists or you don't have permission.";
+                return;
+            }
+
+            entity.CurrentWeight = editCurrentWeight;
+            entity.GoalWeight = editGoalWeight;
+            entity.WorkoutStreak = editWorkoutStreak;
+            entity.CaloriesBurnedThisWeek = editCaloriesBurned;
+            entity.Notes = string.IsNullOrWhiteSpace(editNotes) ? null : editNotes.Trim();
+            entity.ProgressDate = DateTime.UtcNow;
+            await context.SaveChangesAsync();
+
+            await LoadProgressAsync();
+            CloseEditModal();
+            await JSRuntime.InvokeVoidAsync("alert", "Progress updated.");
+        }
+        catch (Exception ex)
+        {
+            editErrorMessage = $"Failed to update progress: {ex.Message}";
+        }
+    }
+
+    private async Task DeleteProgressAsync()
+    {
+        if (currentProgress == null) return;
+
+        var userId = UserSession.GetProperty<int?>("UserId");
+        if (!userId.HasValue || currentProgress.UserId != userId.Value)
+        {
+            await JSRuntime.InvokeVoidAsync("alert", "You can only delete your own progress.");
+            return;
+        }
+
+        var confirm = await JSRuntime.InvokeAsync<bool>("confirm", "Delete this progress entry?");
+        if (!confirm)
+        {
+            return;
+        }
+
+        try
+        {
+            await using var context = await DbContextFactory.CreateDbContextAsync();
+            var entity = await context.UserProgress.FirstOrDefaultAsync(p => p.Id == currentProgress.Id && p.UserId == userId.Value);
+            if (entity != null)
+            {
+                context.UserProgress.Remove(entity);
+                await context.SaveChangesAsync();
+                await LoadProgressAsync();
+                await JSRuntime.InvokeVoidAsync("alert", "Progress deleted.");
+            }
+        }
+        catch (Exception ex)
+        {
+            await JSRuntime.InvokeVoidAsync("alert", $"Failed to delete progress: {ex.Message}");
+        }
+    }
+
+    private void OnBackClicked()
+    {
+        NavigationManager.NavigateTo("/home");
+    }
+}
+
+<style>
+    .progress-container {
+        padding: 20px;
+        background-color: #f7f7f7;
+        min-height: 80vh;
+    }
+
+    .progress-content {
+        max-width: 800px;
+        margin: 0 auto;
+    }
+
+    .header-frame {
+        background-color: #FF9800;
+        padding: 15px;
+        border-radius: 15px;
+        margin-bottom: 20px;
+        text-align: center;
+    }
+
+    .header-frame h2 {
+        font-size: 26px;
+        color: white;
+        font-weight: bold;
+        margin: 0;
+    }
+
+    .progress-info {
+        background-color: white;
+        border: 2px solid #FF9800;
+        border-radius: 10px;
+        padding: 20px;
+        margin-bottom: 20px;
+    }
+
+    .info-item {
+        display: flex;
+        justify-content: space-between;
+        padding: 12px 0;
+        font-size: 16px;
+        border-bottom: 1px solid #eee;
+    }
+
+    .info-item:last-child {
+        border-bottom: none;
+    }
+
+    .info-item.notes {
+        flex-direction: column;
+        gap: 5px;
+    }
+
+    .info-label {
+        font-weight: 500;
+        color: #333;
+    }
+
+    .info-value {
+        color: #FF9800;
+        font-weight: bold;
+    }
+
+    .no-progress {
+        text-align: center;
+        color: #999;
+        padding: 20px;
+    }
+
+    .progress-actions {
+        display: flex;
+        gap: 1rem;
+        margin-bottom: 20px;
+    }
+
+    .add-form {
+        background-color: white;
+        padding: 20px;
+        border-radius: 10px;
+        margin-bottom: 20px;
+        box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+    }
+
+    .add-form h3 {
+        margin-top: 0;
+        margin-bottom: 15px;
+        color: #333;
+    }
+
+    .form-control {
+        width: 100%;
+        padding: 12px;
+        font-size: 16px;
+        border: 1px solid #ddd;
+        border-radius: 5px;
+        box-sizing: border-box;
+        margin-bottom: 15px;
+    }
+
+    textarea.form-control {
+        min-height: 100px;
+        resize: vertical;
+    }
+
+    .btn {
+        padding: 12px 24px;
+        font-size: 16px;
+        border-radius: 10px;
+        border: none;
+        cursor: pointer;
+        font-weight: 600;
+    }
+
+    .btn-edit {
+        background-color: #2563eb;
+        color: white;
+        flex: 1;
+    }
+
+    .btn-edit:hover {
+        background-color: #1d4ed8;
+    }
+
+    .btn-delete {
+        background-color: #dc2626;
+        color: white;
+        flex: 1;
+    }
+
+    .btn-delete:hover {
+        background-color: #b91c1c;
+    }
+
+    .btn-add {
+        width: 100%;
+        background-color: #FF9800;
+        color: white;
+    }
+
+    .btn-add:hover {
+        background-color: #f57c00;
+    }
+
+    .btn-back {
+        width: 100%;
+        background-color: #E0E0E0;
+        color: black;
+    }
+
+    .btn-back:hover {
+        background-color: #d0d0d0;
+    }
+
+    .progress-history {
+        background-color: white;
+        padding: 20px;
+        border-radius: 10px;
+        margin-bottom: 20px;
+        box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+    }
+
+    .progress-history h3 {
+        margin-top: 0;
+        margin-bottom: 15px;
+        color: #333;
+    }
+
+    .history-list {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+    }
+
+    .history-item {
+        padding: 12px;
+        background-color: #f9fafb;
+        border-radius: 8px;
+        border-left: 3px solid #FF9800;
+    }
+
+    .history-date {
+        font-weight: 600;
+        color: #333;
+        margin-bottom: 5px;
+    }
+
+    .history-details {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 15px;
+        font-size: 14px;
+        color: #666;
+    }
+
+    .no-items {
+        text-align: center;
+        color: #999;
+        padding: 20px;
+    }
+
+    .alert {
+        padding: 12px;
+        border-radius: 8px;
+        margin-bottom: 1rem;
+        font-size: 0.95rem;
+    }
+
+    .alert-danger {
+        background-color: #fee2e2;
+        border: 1px solid #fecaca;
+        color: #b91c1c;
+    }
+
+    .modal-backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.6);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 1000;
+        padding: 1rem;
+    }
+
+    .modal-card {
+        background: white;
+        border-radius: 1rem;
+        padding: 2rem;
+        width: 100%;
+        max-width: 420px;
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+        box-shadow: 0 20px 40px rgba(0, 0, 0, 0.2);
+    }
+
+    .modal-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 1rem;
+    }
+
+    .btn-primary {
+        background-color: #2563eb;
+        color: white;
+    }
+
+    .btn-secondary {
+        background-color: #6b7280;
+        color: white;
+    }
+</style>

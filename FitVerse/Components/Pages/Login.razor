@@ -1,0 +1,451 @@
+@page "/login"
+@rendermode InteractiveServer
+@layout FitVerse.Components.Layout.AuthLayout
+@using FitVerse.Models
+@using FitVerse.Data
+@using Microsoft.EntityFrameworkCore
+@inject NavigationManager NavigationManager
+@inject UserSessionService UserSession
+@inject IJSRuntime JSRuntime
+@inject IDbContextFactory<ApplicationDbContext> DbContextFactory
+
+<PageTitle>Login - FitVerse</PageTitle>
+
+<div class="login-container">
+    <div class="login-card slide-in">
+        <div class="login-header">
+            <div class="logo-icon">🏋️</div>
+            <h2>Welcome Back</h2>
+            <p>Sign in to continue your fitness journey</p>
+        </div>
+
+        <div class="login-form">
+            <div class="form-group">
+                <label>Username or Email</label>
+                <input type="text" class="form-control" @bind="userId" placeholder="Enter your username or email" />
+            </div>
+
+            <div class="form-group">
+                <label>Password</label>
+                <input type="password" class="form-control" @bind="password" placeholder="Enter your password" />
+            </div>
+
+            <button class="btn btn-primary btn-full" @onclick="OnLoginClicked">
+                Sign In
+            </button>
+
+            <div class="form-footer">
+                <button class="btn-link" @onclick="ShowResetModal">Forgot Password?</button>
+            </div>
+
+            @if (!string.IsNullOrEmpty(errorMessage))
+            {
+                <div class="alert alert-danger">@errorMessage</div>
+            }
+
+            <div class="divider">
+                <span>New to FitVerse?</span>
+            </div>
+
+            <button class="btn btn-secondary btn-full" @onclick="OnSignupNavigateClicked">
+                Create Account
+            </button>
+
+            <button class="btn btn-link btn-full" @onclick="OnBackClicked">
+                ← Back to Home
+            </button>
+        </div>
+    </div>
+</div>
+
+@if (showResetModal)
+{
+    <div class="modal-backdrop">
+        <div class="modal-card">
+            <h3>Reset Password</h3>
+            <p>Enter the email you used to register along with your new password.</p>
+
+            @if (!string.IsNullOrEmpty(resetMessage))
+            {
+                <div class="alert @(resetSuccess ? "alert-success" : "alert-danger")">@resetMessage</div>
+            }
+
+            <input type="email" class="form-control" placeholder="Email" @bind="resetEmail" />
+            <input type="password" class="form-control" placeholder="New Password" @bind="resetNewPassword" />
+            <input type="password" class="form-control" placeholder="Confirm Password" @bind="resetConfirmPassword" />
+
+            <div class="modal-actions">
+                <button class="btn btn-secondary" @onclick="CloseResetModal">Cancel</button>
+                <button class="btn btn-primary" @onclick="OnResetPasswordClicked">Update Password</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private string userId = "";
+    private string password = "";
+    private string errorMessage = "";
+    private bool showResetModal = false;
+    private string resetEmail = "";
+    private string resetNewPassword = "";
+    private string resetConfirmPassword = "";
+    private string resetMessage = "";
+    private bool resetSuccess = false;
+
+    private async Task OnLoginClicked()
+    {
+        errorMessage = "";
+
+        if (string.IsNullOrEmpty(userId) || string.IsNullOrEmpty(password))
+        {
+            errorMessage = "Please fill all fields.";
+            return;
+        }
+
+        // Admin credentials - accept both "admin" and "admin@fitverse.com"
+        string adminUser = "admin";
+        string adminEmail = "admin@fitverse.com";
+        string adminPass = "admin123";
+
+        // Check if it's admin login first (username or email)
+        bool isAdminUser = userId.Equals(adminUser, StringComparison.OrdinalIgnoreCase);
+        bool isAdminEmail = userId.Equals(adminEmail, StringComparison.OrdinalIgnoreCase);
+        
+        if ((isAdminUser || isAdminEmail) && password == adminPass)
+        {
+            await PersistAdminSessionAsync();
+            UserSession.SetProperty("IsLoggedIn", true);
+            UserSession.SetProperty("IsAdmin", true);
+            UserSession.SetProperty("LoggedInUser", "admin");
+            await JSRuntime.InvokeVoidAsync("alert", "Welcome! Admin login successful!");
+            NavigationManager.NavigateTo("/admin-dashboard");
+            return;
+        }
+
+        // Check database for user login (username or email match)
+        try
+        {
+            await using var context = await DbContextFactory.CreateDbContextAsync();
+            
+            var user = await context.AppUsers
+                .FirstOrDefaultAsync(u => 
+                    (u.Username != null && u.Username.ToLower() == userId.ToLower()) ||
+                    (u.Email != null && u.Email.ToLower() == userId.ToLower()));
+
+            if (user != null && user.Password == password)
+            {
+                // Store user data in session
+                UserSession.SetProperty("IsLoggedIn", true);
+                UserSession.SetProperty("IsAdmin", false);
+                UserSession.SetProperty("UserId", user.Id);
+                UserSession.SetProperty("FullName", user.FullName);
+                UserSession.SetProperty("Username", user.Username);
+                UserSession.SetProperty("Email", user.Email);
+                UserSession.SetProperty("Password", user.Password);
+                
+                await JSRuntime.InvokeVoidAsync("alert", "Welcome! User login successful!");
+                NavigationManager.NavigateTo("/home");
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Error during login: {ex.Message}";
+            return;
+        }
+
+        // If neither admin nor user matches, show error
+        errorMessage = "Invalid credentials. Please check your username/email and password.";
+    }
+
+    private void ShowResetModal()
+    {
+        resetMessage = "";
+        resetSuccess = false;
+        showResetModal = true;
+    }
+
+    private void CloseResetModal()
+    {
+        showResetModal = false;
+        resetEmail = resetNewPassword = resetConfirmPassword = "";
+        resetMessage = "";
+        resetSuccess = false;
+    }
+
+    private async Task OnResetPasswordClicked()
+    {
+        resetMessage = "";
+        resetSuccess = false;
+
+        if (string.IsNullOrWhiteSpace(resetEmail) ||
+            string.IsNullOrWhiteSpace(resetNewPassword) ||
+            string.IsNullOrWhiteSpace(resetConfirmPassword))
+        {
+            resetMessage = "All fields are required.";
+            return;
+        }
+
+        if (!string.Equals(resetNewPassword, resetConfirmPassword, StringComparison.Ordinal))
+        {
+            resetMessage = "Passwords do not match.";
+            return;
+        }
+
+        try
+        {
+            await using var context = await DbContextFactory.CreateDbContextAsync();
+            var normalizedEmail = resetEmail.Trim().ToLower();
+            var user = await context.AppUsers
+                .FirstOrDefaultAsync(u => u.Email != null && u.Email.ToLower() == normalizedEmail);
+
+            if (user == null)
+            {
+                resetMessage = "No account found for that email.";
+                return;
+            }
+
+            user.Password = resetNewPassword;
+            user.UpdatedAt = DateTime.UtcNow;
+            await context.SaveChangesAsync();
+
+            resetSuccess = true;
+            resetMessage = "Password updated. You can now sign in.";
+        }
+        catch (Exception ex)
+        {
+            resetMessage = $"Failed to reset password: {ex.Message}";
+        }
+    }
+
+    private async Task PersistAdminSessionAsync()
+    {
+        try
+        {
+            await using var context = await DbContextFactory.CreateDbContextAsync();
+            var adminRecord = await context.AppUsers
+                .FirstOrDefaultAsync(u =>
+                    (u.Username != null && u.Username.ToLower() == "admin") ||
+                    (u.Email != null && u.Email.ToLower() == "admin@fitverse.com"));
+
+            if (adminRecord != null)
+            {
+                UserSession.SetProperty("UserId", adminRecord.Id);
+                UserSession.SetProperty("FullName", adminRecord.FullName);
+                UserSession.SetProperty("Username", adminRecord.Username);
+                UserSession.SetProperty("Email", adminRecord.Email);
+            }
+        }
+        catch
+        {
+            // ignore if admin lookup fails
+        }
+    }
+
+    private void OnSignupNavigateClicked()
+    {
+        NavigationManager.NavigateTo("/signup");
+    }
+
+    private void OnBackClicked()
+    {
+        NavigationManager.NavigateTo("/");
+    }
+}
+
+<style>
+    .login-container {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        min-height: 100vh;
+        padding: 2rem;
+        position: relative;
+        z-index: 1;
+    }
+
+    .login-card {
+        background: rgba(255, 255, 255, 0.95);
+        backdrop-filter: blur(20px);
+        border-radius: 2rem;
+        padding: 3rem;
+        max-width: 450px;
+        width: 100%;
+        box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+        border: 1px solid rgba(255, 255, 255, 0.3);
+    }
+
+    .login-header {
+        text-align: center;
+        margin-bottom: 2.5rem;
+    }
+
+    .logo-icon {
+        font-size: 4rem;
+        margin-bottom: 1rem;
+        animation: bounce 2s ease-in-out infinite;
+    }
+
+    @@keyframes bounce {
+        0%, 100% { transform: translateY(0); }
+        50% { transform: translateY(-10px); }
+    }
+
+    .login-header h2 {
+        font-size: 2rem;
+        font-weight: 700;
+        color: #1f2937;
+        margin: 0 0 0.5rem 0;
+    }
+
+    .login-header p {
+        color: #6b7280;
+        font-size: 0.95rem;
+        margin: 0;
+    }
+
+    .login-form {
+        display: flex;
+        flex-direction: column;
+        gap: 1.5rem;
+    }
+
+    .form-group {
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+    }
+
+    .form-group label {
+        font-size: 0.875rem;
+        font-weight: 500;
+        color: #374151;
+    }
+
+    .form-control {
+        width: 100%;
+        padding: 0.875rem 1rem;
+        font-size: 1rem;
+        border: 2px solid #e5e7eb;
+        border-radius: 0.75rem;
+        background: white;
+        transition: all 0.2s ease;
+        font-family: inherit;
+    }
+
+    .form-control:focus {
+        outline: none;
+        border-color: #6366f1;
+        box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.1);
+    }
+
+    .btn-full {
+        width: 100%;
+        padding: 0.875rem;
+        font-size: 1rem;
+        font-weight: 600;
+        margin: 0;
+    }
+
+    .form-footer {
+        text-align: center;
+        margin-top: -0.5rem;
+    }
+
+    .divider {
+        display: flex;
+        align-items: center;
+        text-align: center;
+        margin: 1rem 0;
+        color: #9ca3af;
+        font-size: 0.875rem;
+    }
+
+    .divider::before,
+    .divider::after {
+        content: '';
+        flex: 1;
+        border-bottom: 1px solid #e5e7eb;
+    }
+
+    .divider span {
+        padding: 0 1rem;
+    }
+
+    .alert {
+        padding: 1rem;
+        border-radius: 0.75rem;
+        font-size: 0.875rem;
+        margin: 0;
+    }
+
+    .alert-danger {
+        background-color: #fee2e2;
+        color: #991b1b;
+        border: 1px solid #fecaca;
+    }
+
+    .btn-link {
+        background: transparent;
+        color: #6366f1;
+        padding: 0.5rem;
+        font-size: 0.875rem;
+        text-decoration: none;
+    }
+
+    .btn-link:hover {
+        color: #4f46e5;
+        text-decoration: underline;
+    }
+
+    .alert-success {
+        background-color: #dcfce7;
+        color: #166534;
+        border: 1px solid #bbf7d0;
+    }
+
+    .modal-backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.6);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 1000;
+        padding: 1rem;
+    }
+
+    .modal-card {
+        background: white;
+        border-radius: 1rem;
+        padding: 2rem;
+        width: 100%;
+        max-width: 420px;
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+        box-shadow: 0 20px 40px rgba(0, 0, 0, 0.2);
+    }
+
+    .modal-card h3 {
+        margin: 0;
+    }
+
+    .modal-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 1rem;
+    }
+
+    @@media (max-width: 640px) {
+        .login-card {
+            padding: 2rem 1.5rem;
+        }
+
+        .login-header h2 {
+            font-size: 1.5rem;
+        }
+    }
+</style>
+

@@ -1,0 +1,489 @@
+@page "/manage-workout"
+@rendermode InteractiveServer
+@using FitVerse.Models
+@inject NavigationManager NavigationManager
+@inject IJSRuntime JSRuntime
+@inject IDbContextFactory<ApplicationDbContext> DbContextFactory
+@using FitVerse.Data
+@using Microsoft.EntityFrameworkCore
+
+<PageTitle>Manage Workouts - FitVerse</PageTitle>
+
+<div class="manage-container">
+    <div class="manage-content">
+        <h2 class="page-title">Workouts</h2>
+
+        @if (!string.IsNullOrEmpty(errorMessage))
+        {
+            <div class="alert alert-danger">@errorMessage</div>
+        }
+
+        <div class="workouts-list">
+            @if (workouts.Any())
+            {
+                <div class="bulk-actions">
+                    <button class="btn btn-danger" @onclick="DeleteSelectedWorkoutsAsync" disabled="@(!selectedWorkoutIds.Any())">
+                        Delete Selected (@selectedWorkoutIds.Count)
+                    </button>
+                </div>
+                @foreach (var workout in workouts)
+                {
+                    <div class="workout-item">
+                        <input type="checkbox" class="workout-checkbox" checked="@selectedWorkoutIds.Contains(workout.Id)" @onchange="@((e) => ToggleWorkoutSelection(workout.Id, e.Value))" />
+                        <div class="workout-content">
+                            <div class="workout-name">@workout.Name</div>
+                            <div class="workout-desc">@workout.Description</div>
+                        </div>
+                        <div class="item-actions">
+                            <button class="action-btn edit" @onclick="() => BeginEdit(workout)">Edit</button>
+                            <button class="action-btn delete" @onclick="() => DeleteWorkoutAsync(workout)">Delete</button>
+                        </div>
+                    </div>
+                }
+            }
+            else
+            {
+                <p class="no-items">No workouts added yet.</p>
+            }
+        </div>
+
+        <div class="add-form">
+            <input type="text" class="form-control" @bind="workoutName" @bind:event="oninput" placeholder="Workout Name" />
+            <input type="text" class="form-control" @bind="workoutDesc" @bind:event="oninput" placeholder="Workout Description" />
+            <button class="btn btn-add" @onclick="OnAddWorkoutClicked">Add Workout</button>
+        </div>
+
+        <button class="btn btn-back" @onclick="OnBackClicked">Back to Dashboard</button>
+    </div>
+</div>
+
+@if (showEditModal && editingWorkout != null)
+{
+    <div class="modal-backdrop">
+        <div class="modal-card">
+            <h3>Edit Workout</h3>
+
+            @if (!string.IsNullOrEmpty(editErrorMessage))
+            {
+                <div class="alert alert-danger">@editErrorMessage</div>
+            }
+
+            <input type="text" class="form-control" placeholder="Workout Name" @bind="editWorkoutName" />
+            <textarea class="form-control" placeholder="Description" @bind="editWorkoutDescription"></textarea>
+
+            <div class="modal-actions">
+                <button class="btn btn-secondary" @onclick="CloseEditModal">Cancel</button>
+                <button class="btn btn-primary" @onclick="SaveWorkoutChangesAsync">Save Changes</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private List<FitVerse.Models.Workout> workouts = new();
+    private HashSet<int> selectedWorkoutIds = new();
+    private string workoutName = "";
+    private string workoutDesc = "";
+    private string errorMessage = "";
+    private bool showEditModal = false;
+    private FitVerse.Models.Workout? editingWorkout;
+    private string editWorkoutName = "";
+    private string editWorkoutDescription = "";
+    private string editErrorMessage = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadWorkoutsAsync();
+    }
+
+    private async Task LoadWorkoutsAsync()
+    {
+        try
+        {
+            await using var context = await DbContextFactory.CreateDbContextAsync();
+            workouts = await context.Workouts
+                .AsNoTracking()
+                .OrderBy(w => w.Name)
+                .ToListAsync();
+            errorMessage = "";
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Failed to load workouts: {ex.Message}";
+        }
+    }
+
+    private async Task OnAddWorkoutClicked()
+    {
+        if (string.IsNullOrWhiteSpace(workoutName) || string.IsNullOrWhiteSpace(workoutDesc))
+        {
+            await JSRuntime.InvokeVoidAsync("alert", "Please enter workout name and description");
+            return;
+        }
+
+        try
+        {
+            await using var context = await DbContextFactory.CreateDbContextAsync();
+            var workout = new FitVerse.Models.Workout
+            {
+                Name = workoutName.Trim(),
+                Description = workoutDesc.Trim(),
+                DifficultyLevel = "Custom",
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+            context.Workouts.Add(workout);
+            await context.SaveChangesAsync();
+
+            workoutName = "";
+            workoutDesc = "";
+            await LoadWorkoutsAsync();
+        }
+        catch (Exception ex)
+        {
+            await JSRuntime.InvokeVoidAsync("alert", $"Failed to add workout: {ex.Message}");
+        }
+    }
+
+    private void BeginEdit(FitVerse.Models.Workout workout)
+    {
+        editingWorkout = workout;
+        editWorkoutName = workout.Name;
+        editWorkoutDescription = workout.Description;
+        editErrorMessage = "";
+        showEditModal = true;
+    }
+
+    private void CloseEditModal()
+    {
+        showEditModal = false;
+        editingWorkout = null;
+        editWorkoutName = "";
+        editWorkoutDescription = "";
+        editErrorMessage = "";
+    }
+
+    private async Task SaveWorkoutChangesAsync()
+    {
+        if (editingWorkout == null)
+        {
+            editErrorMessage = "No workout selected.";
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(editWorkoutName) || string.IsNullOrWhiteSpace(editWorkoutDescription))
+        {
+            editErrorMessage = "Please fill all fields.";
+            return;
+        }
+
+        try
+        {
+            await using var context = await DbContextFactory.CreateDbContextAsync();
+            var entity = await context.Workouts.FirstOrDefaultAsync(w => w.Id == editingWorkout.Id);
+            if (entity == null)
+            {
+                editErrorMessage = "Workout no longer exists.";
+                return;
+            }
+
+            entity.Name = editWorkoutName.Trim();
+            entity.Description = editWorkoutDescription.Trim();
+            entity.UpdatedAt = DateTime.UtcNow;
+            await context.SaveChangesAsync();
+
+            await LoadWorkoutsAsync();
+            CloseEditModal();
+            await JSRuntime.InvokeVoidAsync("alert", "Workout updated.");
+        }
+        catch (Exception ex)
+        {
+            editErrorMessage = $"Failed to update workout: {ex.Message}";
+        }
+    }
+
+    private async Task DeleteWorkoutAsync(FitVerse.Models.Workout workout)
+    {
+        var confirm = await JSRuntime.InvokeAsync<bool>("confirm", $"Delete workout '{workout.Name}'?");
+        if (!confirm)
+        {
+            return;
+        }
+
+        try
+        {
+            await using var context = await DbContextFactory.CreateDbContextAsync();
+            var entity = await context.Workouts.FirstOrDefaultAsync(w => w.Id == workout.Id);
+            if (entity != null)
+            {
+                context.Workouts.Remove(entity);
+                await context.SaveChangesAsync();
+                await LoadWorkoutsAsync();
+                await JSRuntime.InvokeVoidAsync("alert", "Workout deleted.");
+            }
+        }
+        catch (Exception ex)
+        {
+            await JSRuntime.InvokeVoidAsync("alert", $"Failed to delete workout: {ex.Message}");
+        }
+    }
+
+    private void ToggleWorkoutSelection(int workoutId, object? isChecked)
+    {
+        if (isChecked is bool checkedValue && checkedValue)
+        {
+            selectedWorkoutIds.Add(workoutId);
+        }
+        else
+        {
+            selectedWorkoutIds.Remove(workoutId);
+        }
+    }
+
+    private async Task DeleteSelectedWorkoutsAsync()
+    {
+        if (!selectedWorkoutIds.Any())
+        {
+            return;
+        }
+
+        var count = selectedWorkoutIds.Count;
+        var confirm = await JSRuntime.InvokeAsync<bool>("confirm", $"Delete {count} selected workout(s)?");
+        if (!confirm)
+        {
+            return;
+        }
+
+        try
+        {
+            await using var context = await DbContextFactory.CreateDbContextAsync();
+            var entities = await context.Workouts
+                .Where(w => selectedWorkoutIds.Contains(w.Id))
+                .ToListAsync();
+            
+            context.Workouts.RemoveRange(entities);
+            await context.SaveChangesAsync();
+            
+            selectedWorkoutIds.Clear();
+            await LoadWorkoutsAsync();
+            await JSRuntime.InvokeVoidAsync("alert", $"{count} workout(s) deleted.");
+        }
+        catch (Exception ex)
+        {
+            await JSRuntime.InvokeVoidAsync("alert", $"Failed to delete workouts: {ex.Message}");
+        }
+    }
+
+    private void OnBackClicked()
+    {
+        NavigationManager.NavigateTo("/admin-dashboard");
+    }
+}
+
+<style>
+    .manage-container {
+        padding: 20px;
+        background-color: #f7f7f7;
+        min-height: 80vh;
+    }
+
+    .manage-content {
+        max-width: 800px;
+        margin: 0 auto;
+    }
+
+    .page-title {
+        font-size: 24px;
+        font-weight: bold;
+        text-align: center;
+        margin-bottom: 20px;
+    }
+
+    .workouts-list {
+        background-color: white;
+        border-radius: 10px;
+        padding: 20px;
+        margin-bottom: 20px;
+        box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        min-height: 200px;
+    }
+
+    .bulk-actions {
+        margin-bottom: 1rem;
+        padding-bottom: 1rem;
+        border-bottom: 2px solid #eee;
+    }
+
+    .btn-danger {
+        background-color: #dc2626;
+        color: white;
+    }
+
+    .btn-danger:hover:not(:disabled) {
+        background-color: #b91c1c;
+    }
+
+    .btn-danger:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+    }
+
+    .workout-item {
+        padding: 15px;
+        border-bottom: 1px solid #eee;
+        display: flex;
+        align-items: flex-start;
+        gap: 1rem;
+    }
+
+    .workout-checkbox {
+        margin-top: 0.25rem;
+        cursor: pointer;
+    }
+
+    .workout-content {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+    }
+
+    .workout-item:last-child {
+        border-bottom: none;
+    }
+
+    .workout-name {
+        font-size: 18px;
+        font-weight: bold;
+        color: #333;
+        margin-bottom: 5px;
+    }
+
+    .workout-desc {
+        font-size: 14px;
+        color: #666;
+    }
+
+    .no-items {
+        text-align: center;
+        color: #999;
+        padding: 20px;
+    }
+
+    .add-form {
+        background-color: white;
+        padding: 20px;
+        border-radius: 10px;
+        margin-bottom: 20px;
+        box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+    }
+
+    .form-control {
+        width: 100%;
+        padding: 12px;
+        font-size: 16px;
+        border: 1px solid #ddd;
+        border-radius: 5px;
+        box-sizing: border-box;
+        margin-bottom: 15px;
+    }
+
+    .btn {
+        width: 100%;
+        padding: 12px;
+        font-size: 16px;
+        border-radius: 10px;
+        border: none;
+        cursor: pointer;
+    }
+
+    .btn-add {
+        background-color: #4CAF50;
+        color: white;
+        margin-bottom: 15px;
+    }
+
+    .btn-add:hover {
+        background-color: #45a049;
+    }
+
+    .btn-back {
+        background-color: #E0E0E0;
+        color: black;
+    }
+
+    .btn-back:hover {
+        background-color: #d0d0d0;
+    }
+
+    .alert {
+        padding: 12px;
+        border-radius: 8px;
+        margin-bottom: 1rem;
+        font-size: 0.95rem;
+    }
+
+    .alert-danger {
+        background-color: #fee2e2;
+        border: 1px solid #fecaca;
+        color: #b91c1c;
+    }
+
+    .item-actions {
+        display: flex;
+        gap: 0.5rem;
+    }
+
+    .action-btn {
+        border: none;
+        border-radius: 0.5rem;
+        padding: 0.4rem 0.9rem;
+        font-size: 0.85rem;
+        font-weight: 600;
+        cursor: pointer;
+        color: white;
+    }
+
+    .action-btn.edit {
+        background-color: #2563eb;
+    }
+
+    .action-btn.delete {
+        background-color: #dc2626;
+    }
+
+    .modal-backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.6);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 1000;
+        padding: 1rem;
+    }
+
+    .modal-card {
+        background: white;
+        border-radius: 1rem;
+        padding: 2rem;
+        width: 100%;
+        max-width: 420px;
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+        box-shadow: 0 20px 40px rgba(0, 0, 0, 0.2);
+    }
+
+    .modal-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 1rem;
+    }
+
+    textarea.form-control {
+        min-height: 100px;
+        resize: vertical;
+    }
+</style>
+

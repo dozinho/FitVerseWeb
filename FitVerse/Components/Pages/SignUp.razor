@@ -1,0 +1,276 @@
+@page "/signup"
+@rendermode InteractiveServer
+@layout FitVerse.Components.Layout.AuthLayout
+@using FitVerse.Models
+@using FitVerse.Data
+@using Microsoft.EntityFrameworkCore
+@inject NavigationManager NavigationManager
+@inject IJSRuntime JSRuntime
+@inject IDbContextFactory<ApplicationDbContext> DbContextFactory
+
+<PageTitle>Sign Up - FitVerse</PageTitle>
+
+<div class="signup-container">
+    <div class="signup-card slide-in">
+        <div class="signup-header">
+            <div class="logo-icon">✨</div>
+            <h2>Create Your Account</h2>
+            <p>Start your fitness journey today</p>
+        </div>
+
+        <div class="signup-form">
+            <div class="form-group">
+                <label>Full Name</label>
+                <input type="text" class="form-control" @bind="fullName" placeholder="Enter your full name" />
+            </div>
+
+            <div class="form-group">
+                <label>Username</label>
+                <input type="text" class="form-control" @bind="username" placeholder="Choose a username" />
+            </div>
+
+            <div class="form-group">
+                <label>Email</label>
+                <input type="email" class="form-control" @bind="email" placeholder="Enter your email" />
+            </div>
+
+            <div class="form-group">
+                <label>Password</label>
+                <input type="password" class="form-control" @bind="password" placeholder="Create a password" />
+            </div>
+
+            <div class="form-group">
+                <label>Confirm Password</label>
+                <input type="password" class="form-control" @bind="confirmPassword" placeholder="Confirm your password" />
+            </div>
+
+            @if (!string.IsNullOrEmpty(errorMessage))
+            {
+                <div class="alert alert-danger">@errorMessage</div>
+            }
+
+            <button class="btn btn-primary btn-full" @onclick="OnSignupClicked">
+                Create Account
+            </button>
+
+            <div class="divider">
+                <span>Already have an account?</span>
+            </div>
+
+            <button class="btn btn-secondary btn-full" @onclick="OnBackClicked">
+                Sign In Instead
+            </button>
+        </div>
+    </div>
+</div>
+
+@code {
+    private string fullName = "";
+    private string username = "";
+    private string email = "";
+    private string password = "";
+    private string confirmPassword = "";
+    private string errorMessage = "";
+
+    private async Task OnSignupClicked()
+    {
+        errorMessage = "";
+
+        if (string.IsNullOrEmpty(fullName) || string.IsNullOrEmpty(username) || string.IsNullOrEmpty(email) ||
+            string.IsNullOrEmpty(password) || string.IsNullOrEmpty(confirmPassword))
+        {
+            errorMessage = "Please fill all fields.";
+            return;
+        }
+
+        if (password != confirmPassword)
+        {
+            errorMessage = "Passwords do not match.";
+            return;
+        }
+
+        try
+        {
+            await using var context = await DbContextFactory.CreateDbContextAsync();
+            
+            // Check if user already exists
+            var existingUser = await context.AppUsers
+                .FirstOrDefaultAsync(u => 
+                    (u.Email != null && u.Email.ToLower() == email.ToLower()) ||
+                    (u.Username != null && u.Username.ToLower() == username.ToLower()));
+            
+            if (existingUser != null)
+            {
+                errorMessage = "A user with this email or username already exists.";
+                return;
+            }
+
+            // Create new user
+            var newUser = new AppUser
+            {
+                FullName = fullName,
+                Username = username,
+                Email = email,
+                Password = password, // In production, this should be hashed
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+
+            context.AppUsers.Add(newUser);
+            await context.SaveChangesAsync();
+
+            await JSRuntime.InvokeVoidAsync("alert", "User registered successfully!");
+            NavigationManager.NavigateTo("/login");
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Error registering user: {ex.Message}";
+        }
+    }
+
+    private void OnBackClicked()
+    {
+        NavigationManager.NavigateTo("/login");
+    }
+}
+
+<style>
+    .signup-container {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        min-height: 100vh;
+        padding: 2rem;
+        position: relative;
+        z-index: 1;
+    }
+
+    .signup-card {
+        background: rgba(255, 255, 255, 0.95);
+        backdrop-filter: blur(20px);
+        border-radius: 2rem;
+        padding: 3rem;
+        max-width: 500px;
+        width: 100%;
+        box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+        border: 1px solid rgba(255, 255, 255, 0.3);
+        max-height: 90vh;
+        overflow-y: auto;
+    }
+
+    .signup-header {
+        text-align: center;
+        margin-bottom: 2rem;
+    }
+
+    .logo-icon {
+        font-size: 4rem;
+        margin-bottom: 1rem;
+        animation: bounce 2s ease-in-out infinite;
+    }
+
+    @@keyframes bounce {
+        0%, 100% { transform: translateY(0); }
+        50% { transform: translateY(-10px); }
+    }
+
+    .signup-header h2 {
+        font-size: 2rem;
+        font-weight: 700;
+        color: #1f2937;
+        margin: 0 0 0.5rem 0;
+    }
+
+    .signup-header p {
+        color: #6b7280;
+        font-size: 0.95rem;
+        margin: 0;
+    }
+
+    .signup-form {
+        display: flex;
+        flex-direction: column;
+        gap: 1.25rem;
+    }
+
+    .form-group {
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+    }
+
+    .form-group label {
+        font-size: 0.875rem;
+        font-weight: 500;
+        color: #374151;
+    }
+
+    .form-control {
+        width: 100%;
+        padding: 0.875rem 1rem;
+        font-size: 1rem;
+        border: 2px solid #e5e7eb;
+        border-radius: 0.75rem;
+        background: white;
+        transition: all 0.2s ease;
+        font-family: inherit;
+    }
+
+    .form-control:focus {
+        outline: none;
+        border-color: #6366f1;
+        box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.1);
+    }
+
+    .btn-full {
+        width: 100%;
+        padding: 0.875rem;
+        font-size: 1rem;
+        font-weight: 600;
+        margin: 0;
+    }
+
+    .divider {
+        display: flex;
+        align-items: center;
+        text-align: center;
+        margin: 1rem 0;
+        color: #9ca3af;
+        font-size: 0.875rem;
+    }
+
+    .divider::before,
+    .divider::after {
+        content: '';
+        flex: 1;
+        border-bottom: 1px solid #e5e7eb;
+    }
+
+    .divider span {
+        padding: 0 1rem;
+    }
+
+    .alert {
+        padding: 1rem;
+        border-radius: 0.75rem;
+        font-size: 0.875rem;
+        margin: 0;
+    }
+
+    .alert-danger {
+        background-color: #fee2e2;
+        color: #991b1b;
+        border: 1px solid #fecaca;
+    }
+
+    @@media (max-width: 640px) {
+        .signup-card {
+            padding: 2rem 1.5rem;
+        }
+
+        .signup-header h2 {
+            font-size: 1.5rem;
+        }
+    }
+</style>
+

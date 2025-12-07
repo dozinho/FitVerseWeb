@@ -1,0 +1,489 @@
+@page "/manage-diet"
+@rendermode InteractiveServer
+@using FitVerse.Models
+@inject NavigationManager NavigationManager
+@inject IJSRuntime JSRuntime
+@inject IDbContextFactory<ApplicationDbContext> DbContextFactory
+@using FitVerse.Data
+@using Microsoft.EntityFrameworkCore
+
+<PageTitle>Manage Diet Plans - FitVerse</PageTitle>
+
+<div class="manage-container">
+    <div class="manage-content">
+        <h2 class="page-title">Diet Plans</h2>
+
+        @if (!string.IsNullOrEmpty(errorMessage))
+        {
+            <div class="alert alert-danger">@errorMessage</div>
+        }
+
+        <div class="diet-list">
+            @if (dietPlans.Any())
+            {
+                <div class="bulk-actions">
+                    <button class="btn btn-danger" @onclick="DeleteSelectedDietPlansAsync" disabled="@(!selectedDietPlanIds.Any())">
+                        Delete Selected (@selectedDietPlanIds.Count)
+                    </button>
+                </div>
+                @foreach (var diet in dietPlans)
+                {
+                    <div class="diet-item">
+                        <input type="checkbox" class="diet-checkbox" checked="@selectedDietPlanIds.Contains(diet.Id)" @onchange="@((e) => ToggleDietPlanSelection(diet.Id, e.Value))" />
+                        <div class="diet-content">
+                            <div class="diet-name">@diet.Name</div>
+                            <div class="diet-desc">@diet.Description</div>
+                        </div>
+                        <div class="item-actions">
+                            <button class="action-btn edit" @onclick="() => BeginEdit(diet)">Edit</button>
+                            <button class="action-btn delete" @onclick="() => DeleteDietPlanAsync(diet)">Delete</button>
+                        </div>
+                    </div>
+                }
+            }
+            else
+            {
+                <p class="no-items">No diet plans added yet.</p>
+            }
+        </div>
+
+        <div class="add-form">
+            <input type="text" class="form-control" @bind="dietName" @bind:event="oninput" placeholder="Diet Plan Name" />
+            <input type="text" class="form-control" @bind="dietDesc" @bind:event="oninput" placeholder="Diet Description" />
+            <button class="btn btn-add" @onclick="OnAddDietClicked">Add Diet Plan</button>
+        </div>
+
+        <button class="btn btn-back" @onclick="OnBackClicked">Back to Dashboard</button>
+    </div>
+</div>
+
+@if (showEditModal && editingDietPlan != null)
+{
+    <div class="modal-backdrop">
+        <div class="modal-card">
+            <h3>Edit Diet Plan</h3>
+
+            @if (!string.IsNullOrEmpty(editErrorMessage))
+            {
+                <div class="alert alert-danger">@editErrorMessage</div>
+            }
+
+            <input type="text" class="form-control" placeholder="Diet Plan Name" @bind="editDietName" />
+            <textarea class="form-control" placeholder="Description" @bind="editDietDescription"></textarea>
+
+            <div class="modal-actions">
+                <button class="btn btn-secondary" @onclick="CloseEditModal">Cancel</button>
+                <button class="btn btn-primary" @onclick="SaveDietChangesAsync">Save Changes</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private List<FitVerse.Models.DietPlan> dietPlans = new();
+    private HashSet<int> selectedDietPlanIds = new();
+    private string dietName = "";
+    private string dietDesc = "";
+    private string errorMessage = "";
+    private bool showEditModal = false;
+    private FitVerse.Models.DietPlan? editingDietPlan;
+    private string editDietName = "";
+    private string editDietDescription = "";
+    private string editErrorMessage = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadDietPlansAsync();
+    }
+
+    private async Task LoadDietPlansAsync()
+    {
+        try
+        {
+            await using var context = await DbContextFactory.CreateDbContextAsync();
+            dietPlans = await context.DietPlans
+                .AsNoTracking()
+                .OrderBy(d => d.Name)
+                .ToListAsync();
+            errorMessage = "";
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Failed to load diet plans: {ex.Message}";
+        }
+    }
+
+    private async Task OnAddDietClicked()
+    {
+        if (string.IsNullOrWhiteSpace(dietName) || string.IsNullOrWhiteSpace(dietDesc))
+        {
+            await JSRuntime.InvokeVoidAsync("alert", "Please enter diet plan name and description");
+            return;
+        }
+
+        try
+        {
+            await using var context = await DbContextFactory.CreateDbContextAsync();
+            var dietPlan = new FitVerse.Models.DietPlan
+            {
+                Name = dietName.Trim(),
+                Description = dietDesc.Trim(),
+                PlanType = "Custom",
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+            context.DietPlans.Add(dietPlan);
+            await context.SaveChangesAsync();
+
+            dietName = "";
+            dietDesc = "";
+            await LoadDietPlansAsync();
+        }
+        catch (Exception ex)
+        {
+            await JSRuntime.InvokeVoidAsync("alert", $"Failed to add diet plan: {ex.Message}");
+        }
+    }
+
+    private void BeginEdit(FitVerse.Models.DietPlan plan)
+    {
+        editingDietPlan = plan;
+        editDietName = plan.Name;
+        editDietDescription = plan.Description;
+        editErrorMessage = "";
+        showEditModal = true;
+    }
+
+    private void CloseEditModal()
+    {
+        showEditModal = false;
+        editingDietPlan = null;
+        editDietName = "";
+        editDietDescription = "";
+        editErrorMessage = "";
+    }
+
+    private async Task SaveDietChangesAsync()
+    {
+        if (editingDietPlan == null)
+        {
+            editErrorMessage = "No diet plan selected.";
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(editDietName) || string.IsNullOrWhiteSpace(editDietDescription))
+        {
+            editErrorMessage = "Please fill all fields.";
+            return;
+        }
+
+        try
+        {
+            await using var context = await DbContextFactory.CreateDbContextAsync();
+            var entity = await context.DietPlans.FirstOrDefaultAsync(d => d.Id == editingDietPlan.Id);
+            if (entity == null)
+            {
+                editErrorMessage = "Diet plan no longer exists.";
+                return;
+            }
+
+            entity.Name = editDietName.Trim();
+            entity.Description = editDietDescription.Trim();
+            entity.UpdatedAt = DateTime.UtcNow;
+            await context.SaveChangesAsync();
+
+            await LoadDietPlansAsync();
+            CloseEditModal();
+            await JSRuntime.InvokeVoidAsync("alert", "Diet plan updated.");
+        }
+        catch (Exception ex)
+        {
+            editErrorMessage = $"Failed to update diet plan: {ex.Message}";
+        }
+    }
+
+    private async Task DeleteDietPlanAsync(FitVerse.Models.DietPlan plan)
+    {
+        var confirm = await JSRuntime.InvokeAsync<bool>("confirm", $"Delete diet plan '{plan.Name}'?");
+        if (!confirm)
+        {
+            return;
+        }
+
+        try
+        {
+            await using var context = await DbContextFactory.CreateDbContextAsync();
+            var entity = await context.DietPlans.FirstOrDefaultAsync(d => d.Id == plan.Id);
+            if (entity != null)
+            {
+                context.DietPlans.Remove(entity);
+                await context.SaveChangesAsync();
+                await LoadDietPlansAsync();
+                await JSRuntime.InvokeVoidAsync("alert", "Diet plan deleted.");
+            }
+        }
+        catch (Exception ex)
+        {
+            await JSRuntime.InvokeVoidAsync("alert", $"Failed to delete diet plan: {ex.Message}");
+        }
+    }
+
+    private void ToggleDietPlanSelection(int dietPlanId, object? isChecked)
+    {
+        if (isChecked is bool checkedValue && checkedValue)
+        {
+            selectedDietPlanIds.Add(dietPlanId);
+        }
+        else
+        {
+            selectedDietPlanIds.Remove(dietPlanId);
+        }
+    }
+
+    private async Task DeleteSelectedDietPlansAsync()
+    {
+        if (!selectedDietPlanIds.Any())
+        {
+            return;
+        }
+
+        var count = selectedDietPlanIds.Count;
+        var confirm = await JSRuntime.InvokeAsync<bool>("confirm", $"Delete {count} selected diet plan(s)?");
+        if (!confirm)
+        {
+            return;
+        }
+
+        try
+        {
+            await using var context = await DbContextFactory.CreateDbContextAsync();
+            var entities = await context.DietPlans
+                .Where(d => selectedDietPlanIds.Contains(d.Id))
+                .ToListAsync();
+            
+            context.DietPlans.RemoveRange(entities);
+            await context.SaveChangesAsync();
+            
+            selectedDietPlanIds.Clear();
+            await LoadDietPlansAsync();
+            await JSRuntime.InvokeVoidAsync("alert", $"{count} diet plan(s) deleted.");
+        }
+        catch (Exception ex)
+        {
+            await JSRuntime.InvokeVoidAsync("alert", $"Failed to delete diet plans: {ex.Message}");
+        }
+    }
+
+    private void OnBackClicked()
+    {
+        NavigationManager.NavigateTo("/admin-dashboard");
+    }
+}
+
+<style>
+    .manage-container {
+        padding: 20px;
+        background-color: #f7f7f7;
+        min-height: 80vh;
+    }
+
+    .manage-content {
+        max-width: 800px;
+        margin: 0 auto;
+    }
+
+    .page-title {
+        font-size: 24px;
+        font-weight: bold;
+        text-align: center;
+        margin-bottom: 20px;
+    }
+
+    .diet-list {
+        background-color: white;
+        border-radius: 10px;
+        padding: 20px;
+        margin-bottom: 20px;
+        box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        min-height: 200px;
+    }
+
+    .bulk-actions {
+        margin-bottom: 1rem;
+        padding-bottom: 1rem;
+        border-bottom: 2px solid #eee;
+    }
+
+    .btn-danger {
+        background-color: #dc2626;
+        color: white;
+    }
+
+    .btn-danger:hover:not(:disabled) {
+        background-color: #b91c1c;
+    }
+
+    .btn-danger:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+    }
+
+    .diet-item {
+        padding: 15px;
+        border-bottom: 1px solid #eee;
+        display: flex;
+        align-items: flex-start;
+        gap: 1rem;
+    }
+
+    .diet-checkbox {
+        margin-top: 0.25rem;
+        cursor: pointer;
+    }
+
+    .diet-content {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+    }
+
+    .diet-item:last-child {
+        border-bottom: none;
+    }
+
+    .diet-name {
+        font-size: 18px;
+        font-weight: bold;
+        color: #333;
+        margin-bottom: 5px;
+    }
+
+    .diet-desc {
+        font-size: 14px;
+        color: #666;
+    }
+
+    .no-items {
+        text-align: center;
+        color: #999;
+        padding: 20px;
+    }
+
+    .add-form {
+        background-color: white;
+        padding: 20px;
+        border-radius: 10px;
+        margin-bottom: 20px;
+        box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+    }
+
+    .form-control {
+        width: 100%;
+        padding: 12px;
+        font-size: 16px;
+        border: 1px solid #ddd;
+        border-radius: 5px;
+        box-sizing: border-box;
+        margin-bottom: 15px;
+    }
+
+    .btn {
+        width: 100%;
+        padding: 12px;
+        font-size: 16px;
+        border-radius: 10px;
+        border: none;
+        cursor: pointer;
+    }
+
+    .btn-add {
+        background-color: #FF9800;
+        color: white;
+        margin-bottom: 15px;
+    }
+
+    .btn-add:hover {
+        background-color: #f57c00;
+    }
+
+    .btn-back {
+        background-color: #E0E0E0;
+        color: black;
+    }
+
+    .btn-back:hover {
+        background-color: #d0d0d0;
+    }
+
+    .alert {
+        padding: 12px;
+        border-radius: 8px;
+        margin-bottom: 1rem;
+        font-size: 0.95rem;
+    }
+
+    .alert-danger {
+        background-color: #fee2e2;
+        border: 1px solid #fecaca;
+        color: #b91c1c;
+    }
+
+    .item-actions {
+        display: flex;
+        gap: 0.5rem;
+    }
+
+    .action-btn {
+        border: none;
+        border-radius: 0.5rem;
+        padding: 0.4rem 0.9rem;
+        font-size: 0.85rem;
+        font-weight: 600;
+        cursor: pointer;
+        color: white;
+    }
+
+    .action-btn.edit {
+        background-color: #2563eb;
+    }
+
+    .action-btn.delete {
+        background-color: #dc2626;
+    }
+
+    .modal-backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.6);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 1000;
+        padding: 1rem;
+    }
+
+    .modal-card {
+        background: white;
+        border-radius: 1rem;
+        padding: 2rem;
+        width: 100%;
+        max-width: 420px;
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+        box-shadow: 0 20px 40px rgba(0, 0, 0, 0.2);
+    }
+
+    .modal-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 1rem;
+    }
+
+    textarea.form-control {
+        min-height: 100px;
+        resize: vertical;
+    }
+</style>
+

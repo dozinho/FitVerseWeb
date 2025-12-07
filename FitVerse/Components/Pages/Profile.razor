@@ -1,0 +1,173 @@
+@page "/profile"
+@rendermode InteractiveServer
+@inject NavigationManager NavigationManager
+@inject UserSessionService UserSession
+@inject IJSRuntime JSRuntime
+@inject IDbContextFactory<ApplicationDbContext> DbContextFactory
+@using FitVerse.Data
+@using Microsoft.EntityFrameworkCore
+
+<PageTitle>Profile - FitVerse</PageTitle>
+
+<div class="profile-container">
+    <div class="profile-content">
+        <div class="header-frame">
+            <h2>My Profile</h2>
+        </div>
+
+        <div class="profile-info">
+            <div class="info-row">
+                <span class="info-label">Full Name:</span>
+                <span class="info-value">@fullName</span>
+            </div>
+            <div class="info-row">
+                <span class="info-label">Email:</span>
+                <span class="info-value">@email</span>
+            </div>
+        </div>
+
+        @if (!string.IsNullOrEmpty(errorMessage))
+        {
+            <div class="alert alert-danger">@errorMessage</div>
+        }
+
+        <button class="btn btn-logout" @onclick="OnLogoutClicked">Logout</button>
+    </div>
+</div>
+
+@code {
+    private string fullName = "Not available";
+    private string email = "Not available";
+    private string errorMessage = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadUserProfileAsync();
+    }
+
+    private async Task LoadUserProfileAsync()
+    {
+        var userId = UserSession.GetProperty<int?>("UserId");
+        if (userId == null)
+        {
+            errorMessage = "No user session found. Please sign in again.";
+            return;
+        }
+
+        try
+        {
+            await using var context = await DbContextFactory.CreateDbContextAsync();
+            var user = await context.AppUsers.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId.Value);
+
+            if (user != null)
+            {
+                fullName = user.FullName;
+                email = user.Email;
+                errorMessage = "";
+            }
+            else
+            {
+                errorMessage = "Unable to load your profile.";
+            }
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Failed to load profile: {ex.Message}";
+        }
+    }
+
+    private async Task OnLogoutClicked()
+    {
+        var confirmed = await JSRuntime.InvokeAsync<bool>("confirm", "Are you sure you want to logout?");
+        if (confirmed)
+        {
+            UserSession.Clear();
+            NavigationManager.NavigateTo("/");
+        }
+    }
+}
+
+<style>
+    .profile-container {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        min-height: 80vh;
+        padding: 20px;
+        background-color: #f7f7f7;
+    }
+
+    .profile-content {
+        max-width: 500px;
+        width: 100%;
+    }
+
+    .header-frame {
+        background-color: #2196F3;
+        padding: 15px;
+        border-radius: 15px;
+        margin-bottom: 20px;
+        text-align: center;
+    }
+
+    .header-frame h2 {
+        font-size: 26px;
+        color: white;
+        font-weight: bold;
+        margin: 0;
+    }
+
+    .profile-info {
+        background-color: white;
+        padding: 20px;
+        border-radius: 10px;
+        margin-bottom: 20px;
+        box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+    }
+
+    .info-row {
+        display: flex;
+        flex-direction: column;
+        margin-bottom: 15px;
+    }
+
+    .info-label {
+        font-size: 18px;
+        font-weight: bold;
+        margin-bottom: 5px;
+    }
+
+    .info-value {
+        font-size: 16px;
+        color: #555;
+    }
+
+    .btn-logout {
+        width: 100%;
+        padding: 12px;
+        font-size: 16px;
+        border-radius: 10px;
+        border: none;
+        cursor: pointer;
+        background-color: #F44336;
+        color: white;
+    }
+
+    .btn-logout:hover {
+        background-color: #d32f2f;
+    }
+
+    .alert {
+        padding: 0.75rem 1rem;
+        border-radius: 0.5rem;
+        font-size: 0.9rem;
+        margin-bottom: 1rem;
+    }
+
+    .alert-danger {
+        background-color: #fee2e2;
+        color: #991b1b;
+        border: 1px solid #fecaca;
+    }
+</style>
+

@@ -1,0 +1,78 @@
+@page "/migrate-users"
+@rendermode InteractiveServer
+@inject NavigationManager NavigationManager
+
+<PageTitle>Migrate Users - FitVerse</PageTitle>
+
+<div class="migrate-container">
+    <div class="migrate-content">
+        <h2>Migrate Users</h2>
+        <p class="info-text">
+            All accounts are now stored directly in the shared MySQL database.
+            No migration from in-memory session storage is required.
+        </p>
+        <button class="btn btn-secondary" @onclick="OnBackClicked">Back to Admin Dashboard</button>
+    </div>
+</div>
+
+@code {
+    private void OnBackClicked()
+    {
+        NavigationManager.NavigateTo("/admin-dashboard");
+    }
+}
+
+<style>
+    .migrate-container {
+        padding: 20px;
+        background-color: #f7f7f7;
+        min-height: 80vh;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+    }
+
+    .migrate-content {
+        max-width: 600px;
+        width: 100%;
+        background: white;
+        padding: 30px;
+        border-radius: 10px;
+        box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+    }
+
+    .migrate-content h2 {
+        margin-bottom: 20px;
+        color: #333;
+    }
+
+    .info-text {
+        background: #f0f0f0;
+        padding: 15px;
+        border-radius: 8px;
+        margin-bottom: 20px;
+        color: #374151;
+        line-height: 1.5;
+    }
+
+    .btn {
+        width: 100%;
+        padding: 12px;
+        font-size: 16px;
+        border-radius: 10px;
+        border: none;
+        cursor: pointer;
+        margin-bottom: 10px;
+    }
+
+    .btn-secondary {
+        background-color: #E0E0E0;
+        color: black;
+    }
+
+    .btn-secondary:hover {
+        background-color: #d0d0d0;
+    }
+
+</style>
+

@@ -1,0 +1,40 @@
+================================================================================
+FITVERSE DATABASE SETUP INSTRUCTIONS
+================================================================================
+
+METHOD 1: Using SQL Script (Manual Setup)
+------------------------------------------
+1. Open MySQL command line or MySQL Workbench
+2. Run: Database/create_database.sql
+   This creates all tables manually
+
+METHOD 2: Using Entity Framework Migrations (Recommended)
+-----------------------------------------------------------
+1. Update appsettings.json with your MySQL credentials:
+   "DefaultConnection": "Server=localhost;Database=fitverse_db;User=root;Password=your_password;Port=3306;"
+
+2. Create the database (run quick_setup.sql OR manually):
+   CREATE DATABASE fitverse_db;
+
+3. Run these commands in the FitVerse project directory:
+   dotnet ef migrations add InitialCreate
+   dotnet ef database update
+
+METHOD 3: Quick Setup (Database Only)
+--------------------------------------
+1. Run: Database/quick_setup.sql (creates database only)
+2. Then use EF migrations for tables:
+   dotnet ef migrations add InitialCreate
+   dotnet ef database update
+
+================================================================================
+IMPORTANT NOTES:
+================================================================================
+- Default database name: fitverse_db
+- Make sure MySQL server is running
+- Update connection string in appsettings.json
+- The UserSessionService currently uses in-memory storage
+- For persistent storage, you'll need to update the service to use the database
+
+================================================================================
+

@@ -1,0 +1,559 @@
+@page "/diet"
+@rendermode InteractiveServer
+@inject NavigationManager NavigationManager
+@inject IJSRuntime JSRuntime
+@inject IDbContextFactory<ApplicationDbContext> DbContextFactory
+@inject UserSessionService UserSession
+@using FitVerse.Data
+@using FitVerse.Models
+@using Microsoft.EntityFrameworkCore
+
+<PageTitle>Diet Plans - FitVerse</PageTitle>
+
+<div class="diet-container">
+    <div class="diet-content">
+        <div class="header-frame">
+            <h2>Diet Plans</h2>
+        </div>
+
+        @if (!string.IsNullOrEmpty(errorMessage))
+        {
+            <div class="alert alert-danger">@errorMessage</div>
+        }
+
+        <div class="section-header">
+            <h3>Global Diet Plans</h3>
+            <p class="section-subtitle">Diet plans created by administrators</p>
+        </div>
+
+        <div class="diet-list">
+            @if (globalDietPlans.Any())
+            {
+                @foreach (var diet in globalDietPlans)
+                {
+                    <div class="diet-item">
+                        <div class="diet-content-inner">
+                            <h3 class="diet-title">@diet.Name</h3>
+                            <p class="diet-desc">@diet.Description</p>
+                            @if (!string.IsNullOrEmpty(diet.PlanType))
+                            {
+                                <span class="diet-type">@diet.PlanType</span>
+                            }
+                        </div>
+                    </div>
+                }
+            }
+            else
+            {
+                <p class="no-items">No global diet plans available.</p>
+            }
+        </div>
+
+        <div class="section-header">
+            <h3>My Personal Diet Plans</h3>
+            <p class="section-subtitle">Create and manage your own diet plans</p>
+        </div>
+
+        <div class="diet-list">
+            @if (personalDietPlans.Any())
+            {
+                @foreach (var diet in personalDietPlans)
+                {
+                    <div class="diet-item">
+                        <div class="diet-content-inner">
+                            <h3 class="diet-title">@diet.Name</h3>
+                            <p class="diet-desc">@diet.Description</p>
+                            @if (!string.IsNullOrEmpty(diet.PlanType))
+                            {
+                                <span class="diet-type">@diet.PlanType</span>
+                            }
+                        </div>
+                        <div class="diet-actions">
+                            <button class="action-btn edit" @onclick="() => BeginEdit(diet)">Edit</button>
+                            <button class="action-btn delete" @onclick="() => DeleteDietPlanAsync(diet)">Delete</button>
+                        </div>
+                    </div>
+                }
+            }
+            else
+            {
+                <p class="no-items">No personal diet plans yet. Create one below!</p>
+            }
+        </div>
+
+        <div class="add-form">
+            <h3>Create Personal Diet Plan</h3>
+            <input type="text" class="form-control" @bind="dietName" @bind:event="oninput" placeholder="Diet Plan Name" />
+            <textarea class="form-control" @bind="dietDescription" @bind:event="oninput" placeholder="Diet Description"></textarea>
+            <select class="form-control" @bind="dietPlanType">
+                <option value="Weight Loss">Weight Loss</option>
+                <option value="Muscle Gain">Muscle Gain</option>
+                <option value="Maintenance">Maintenance</option>
+                <option value="Custom">Custom</option>
+            </select>
+            <button class="btn btn-add" @onclick="OnAddDietClicked">Add Diet Plan</button>
+        </div>
+
+        <button class="btn btn-back" @onclick="OnBackClicked">Back to Home</button>
+    </div>
+</div>
+
+@if (showEditModal && editingDietPlan != null)
+{
+    <div class="modal-backdrop">
+        <div class="modal-card">
+            <h3>Edit Diet Plan</h3>
+            @if (!string.IsNullOrEmpty(editErrorMessage))
+            {
+                <div class="alert alert-danger">@editErrorMessage</div>
+            }
+            <input type="text" class="form-control" placeholder="Diet Plan Name" @bind="editDietName" />
+            <textarea class="form-control" placeholder="Description" @bind="editDietDescription"></textarea>
+            <select class="form-control" @bind="editDietPlanType">
+                <option value="Weight Loss">Weight Loss</option>
+                <option value="Muscle Gain">Muscle Gain</option>
+                <option value="Maintenance">Maintenance</option>
+                <option value="Custom">Custom</option>
+            </select>
+            <div class="modal-actions">
+                <button class="btn btn-secondary" @onclick="CloseEditModal">Cancel</button>
+                <button class="btn btn-primary" @onclick="SaveDietChangesAsync">Save Changes</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private List<DietPlan> globalDietPlans = new();
+    private List<DietPlan> personalDietPlans = new();
+    private string dietName = "";
+    private string dietDescription = "";
+    private string dietPlanType = "Maintenance";
+    private string errorMessage = "";
+    private bool showEditModal = false;
+    private DietPlan? editingDietPlan;
+    private string editDietName = "";
+    private string editDietDescription = "";
+    private string editDietPlanType = "Maintenance";
+    private string editErrorMessage = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadDietPlansAsync();
+    }
+
+    private async Task LoadDietPlansAsync()
+    {
+        try
+        {
+            var userId = UserSession.GetProperty<int?>("UserId");
+            await using var context = await DbContextFactory.CreateDbContextAsync();
+            
+            // Load global diet plans (UserId is NULL)
+            globalDietPlans = await context.DietPlans
+                .AsNoTracking()
+                .Where(d => d.UserId == null)
+                .OrderBy(d => d.Name)
+                .ToListAsync();
+
+            // Load personal diet plans (UserId matches current user)
+            if (userId.HasValue)
+            {
+                personalDietPlans = await context.DietPlans
+                    .AsNoTracking()
+                    .Where(d => d.UserId == userId.Value)
+                    .OrderBy(d => d.Name)
+                    .ToListAsync();
+            }
+            else
+            {
+                personalDietPlans = new List<DietPlan>();
+            }
+
+            errorMessage = "";
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Failed to load diet plans: {ex.Message}";
+        }
+    }
+
+    private async Task OnAddDietClicked()
+    {
+        var userId = UserSession.GetProperty<int?>("UserId");
+        if (!userId.HasValue)
+        {
+            await JSRuntime.InvokeVoidAsync("alert", "Please log in to create personal diet plans.");
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(dietName) || string.IsNullOrWhiteSpace(dietDescription))
+        {
+            await JSRuntime.InvokeVoidAsync("alert", "Please enter diet plan name and description");
+            return;
+        }
+
+        try
+        {
+            await using var context = await DbContextFactory.CreateDbContextAsync();
+            var dietPlan = new DietPlan
+            {
+                UserId = userId.Value,
+                Name = dietName.Trim(),
+                Description = dietDescription.Trim(),
+                PlanType = dietPlanType,
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+            context.DietPlans.Add(dietPlan);
+            await context.SaveChangesAsync();
+
+            dietName = "";
+            dietDescription = "";
+            dietPlanType = "Maintenance";
+            await LoadDietPlansAsync();
+            await JSRuntime.InvokeVoidAsync("alert", "Diet plan created successfully!");
+        }
+        catch (Exception ex)
+        {
+            await JSRuntime.InvokeVoidAsync("alert", $"Failed to add diet plan: {ex.Message}");
+        }
+    }
+
+    private void BeginEdit(DietPlan plan)
+    {
+        editingDietPlan = plan;
+        editDietName = plan.Name;
+        editDietDescription = plan.Description;
+        editDietPlanType = plan.PlanType;
+        editErrorMessage = "";
+        showEditModal = true;
+    }
+
+    private void CloseEditModal()
+    {
+        showEditModal = false;
+        editingDietPlan = null;
+        editDietName = "";
+        editDietDescription = "";
+        editDietPlanType = "Maintenance";
+        editErrorMessage = "";
+    }
+
+    private async Task SaveDietChangesAsync()
+    {
+        if (editingDietPlan == null)
+        {
+            editErrorMessage = "No diet plan selected.";
+            return;
+        }
+
+        var userId = UserSession.GetProperty<int?>("UserId");
+        if (!userId.HasValue || editingDietPlan.UserId != userId.Value)
+        {
+            editErrorMessage = "You can only edit your own diet plans.";
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(editDietName) || string.IsNullOrWhiteSpace(editDietDescription))
+        {
+            editErrorMessage = "Please fill all fields.";
+            return;
+        }
+
+        try
+        {
+            await using var context = await DbContextFactory.CreateDbContextAsync();
+            var entity = await context.DietPlans.FirstOrDefaultAsync(d => d.Id == editingDietPlan.Id && d.UserId == userId.Value);
+            if (entity == null)
+            {
+                editErrorMessage = "Diet plan no longer exists or you don't have permission.";
+                return;
+            }
+
+            entity.Name = editDietName.Trim();
+            entity.Description = editDietDescription.Trim();
+            entity.PlanType = editDietPlanType;
+            entity.UpdatedAt = DateTime.UtcNow;
+            await context.SaveChangesAsync();
+
+            await LoadDietPlansAsync();
+            CloseEditModal();
+            await JSRuntime.InvokeVoidAsync("alert", "Diet plan updated.");
+        }
+        catch (Exception ex)
+        {
+            editErrorMessage = $"Failed to update diet plan: {ex.Message}";
+        }
+    }
+
+    private async Task DeleteDietPlanAsync(DietPlan plan)
+    {
+        var userId = UserSession.GetProperty<int?>("UserId");
+        if (!userId.HasValue || plan.UserId != userId.Value)
+        {
+            await JSRuntime.InvokeVoidAsync("alert", "You can only delete your own diet plans.");
+            return;
+        }
+
+        var confirm = await JSRuntime.InvokeAsync<bool>("confirm", $"Delete diet plan '{plan.Name}'?");
+        if (!confirm)
+        {
+            return;
+        }
+
+        try
+        {
+            await using var context = await DbContextFactory.CreateDbContextAsync();
+            var entity = await context.DietPlans.FirstOrDefaultAsync(d => d.Id == plan.Id && d.UserId == userId.Value);
+            if (entity != null)
+            {
+                context.DietPlans.Remove(entity);
+                await context.SaveChangesAsync();
+                await LoadDietPlansAsync();
+                await JSRuntime.InvokeVoidAsync("alert", "Diet plan deleted.");
+            }
+        }
+        catch (Exception ex)
+        {
+            await JSRuntime.InvokeVoidAsync("alert", $"Failed to delete diet plan: {ex.Message}");
+        }
+    }
+
+    private void OnBackClicked()
+    {
+        NavigationManager.NavigateTo("/home");
+    }
+}
+
+<style>
+    .diet-container {
+        padding: 20px;
+        background-color: #f7f7f7;
+        min-height: 80vh;
+    }
+
+    .diet-content {
+        max-width: 800px;
+        margin: 0 auto;
+    }
+
+    .header-frame {
+        background-color: #4CAF50;
+        padding: 15px;
+        border-radius: 15px;
+        margin-bottom: 20px;
+        text-align: center;
+    }
+
+    .header-frame h2 {
+        font-size: 26px;
+        color: white;
+        font-weight: bold;
+        margin: 0;
+    }
+
+    .section-header {
+        margin: 30px 0 15px 0;
+    }
+
+    .section-header h3 {
+        font-size: 20px;
+        font-weight: 600;
+        color: #333;
+        margin-bottom: 5px;
+    }
+
+    .section-subtitle {
+        font-size: 14px;
+        color: #666;
+        margin: 0;
+    }
+
+    .diet-list {
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+        margin-bottom: 20px;
+    }
+
+    .diet-item {
+        background-color: white;
+        padding: 20px;
+        border-radius: 10px;
+        box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 1rem;
+    }
+
+    .diet-content-inner {
+        flex: 1;
+    }
+
+    .diet-title {
+        font-size: 20px;
+        font-weight: bold;
+        color: #4CAF50;
+        margin-bottom: 10px;
+    }
+
+    .diet-desc {
+        font-size: 16px;
+        line-height: 1.6;
+        color: #555;
+        margin-bottom: 10px;
+    }
+
+    .diet-type {
+        display: inline-block;
+        padding: 4px 12px;
+        background-color: #e8f5e9;
+        color: #2e7d32;
+        border-radius: 12px;
+        font-size: 12px;
+        font-weight: 600;
+    }
+
+    .diet-actions {
+        display: flex;
+        gap: 0.5rem;
+        flex-shrink: 0;
+    }
+
+    .action-btn {
+        border: none;
+        border-radius: 0.5rem;
+        padding: 0.4rem 0.9rem;
+        font-size: 0.85rem;
+        font-weight: 600;
+        cursor: pointer;
+        color: white;
+    }
+
+    .action-btn.edit {
+        background-color: #2563eb;
+    }
+
+    .action-btn.delete {
+        background-color: #dc2626;
+    }
+
+    .no-items {
+        text-align: center;
+        color: #999;
+        padding: 20px;
+        background-color: white;
+        border-radius: 10px;
+    }
+
+    .add-form {
+        background-color: white;
+        padding: 20px;
+        border-radius: 10px;
+        margin-bottom: 20px;
+        box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+    }
+
+    .add-form h3 {
+        margin-top: 0;
+        margin-bottom: 15px;
+        color: #333;
+    }
+
+    .form-control {
+        width: 100%;
+        padding: 12px;
+        font-size: 16px;
+        border: 1px solid #ddd;
+        border-radius: 5px;
+        box-sizing: border-box;
+        margin-bottom: 15px;
+    }
+
+    textarea.form-control {
+        min-height: 100px;
+        resize: vertical;
+    }
+
+    .btn {
+        width: 100%;
+        padding: 12px;
+        font-size: 16px;
+        border-radius: 10px;
+        border: none;
+        cursor: pointer;
+    }
+
+    .btn-add {
+        background-color: #FF9800;
+        color: white;
+        margin-bottom: 15px;
+    }
+
+    .btn-add:hover {
+        background-color: #f57c00;
+    }
+
+    .btn-back {
+        background-color: #E0E0E0;
+        color: black;
+    }
+
+    .btn-back:hover {
+        background-color: #d0d0d0;
+    }
+
+    .alert {
+        padding: 12px;
+        border-radius: 8px;
+        margin-bottom: 1rem;
+        font-size: 0.95rem;
+    }
+
+    .alert-danger {
+        background-color: #fee2e2;
+        border: 1px solid #fecaca;
+        color: #b91c1c;
+    }
+
+    .modal-backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.6);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 1000;
+        padding: 1rem;
+    }
+
+    .modal-card {
+        background: white;
+        border-radius: 1rem;
+        padding: 2rem;
+        width: 100%;
+        max-width: 420px;
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+        box-shadow: 0 20px 40px rgba(0, 0, 0, 0.2);
+    }
+
+    .modal-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 1rem;
+    }
+
+    .btn-primary {
+        background-color: #2563eb;
+        color: white;
+    }
+
+    .btn-secondary {
+        background-color: #6b7280;
+        color: white;
+    }
+</style>

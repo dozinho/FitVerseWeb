@@ -1,0 +1,187 @@
+﻿@rendermode InteractiveServer
+@implements IDisposable
+
+@inject NavigationManager NavigationManager
+@inject UserSessionService UserSession
+
+<div class="top-row ps-3 navbar navbar-dark">
+    <div class="container-fluid">
+        <a class="navbar-brand" href="">FitVerse</a>
+    </div>
+</div>
+
+<input type="checkbox" title="Navigation menu" class="navbar-toggler" />
+
+<div class="nav-scrollable" onclick="document.querySelector('.navbar-toggler').click()">
+    <nav class="flex-column">
+        @if (!UserSession.IsLoggedIn())
+        {
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="/" Match="NavLinkMatch.All">
+                    <span class="bi bi-house-door-fill-nav-menu" aria-hidden="true"></span> Home
+                </NavLink>
+            </div>
+
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="/login">
+                    <span class="bi bi-person-badge-nav-menu" aria-hidden="true"></span> Login
+                </NavLink>
+            </div>
+
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="/signup">
+                    <span class="bi bi-person-nav-menu" aria-hidden="true"></span> Sign Up
+                </NavLink>
+            </div>
+        }
+        else if (UserSession.IsAdmin())
+        {
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="/admin-dashboard">
+                    <span class="bi bi-speedometer2-nav-menu" aria-hidden="true"></span> Admin Dashboard
+                </NavLink>
+            </div>
+
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="/view-users">
+                    <span class="bi bi-people-nav-menu" aria-hidden="true"></span> View Users
+                </NavLink>
+            </div>
+
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="/manage-workout">
+                    <span class="bi bi-activity-nav-menu" aria-hidden="true"></span> Manage Workouts
+                </NavLink>
+            </div>
+
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="/manage-diet">
+                    <span class="bi bi-apple-nav-menu" aria-hidden="true"></span> Manage Diet Plans
+                </NavLink>
+            </div>
+
+            <div class="nav-item px-3" style="margin-top: auto; padding-top: 20px;">
+                <button class="nav-link logout-btn" @onclick="OnLogoutClick">
+                    <span class="bi bi-box-arrow-right-nav-menu" aria-hidden="true"></span> Logout
+                </button>
+            </div>
+        }
+        else
+        {
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="/home">
+                    <span class="bi bi-house-door-fill-nav-menu" aria-hidden="true"></span> Home
+                </NavLink>
+            </div>
+
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="/workout">
+                    <span class="bi bi-activity-nav-menu" aria-hidden="true"></span> Workouts
+                </NavLink>
+            </div>
+
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="/diet">
+                    <span class="bi bi-apple-nav-menu" aria-hidden="true"></span> Diet Plans
+                </NavLink>
+            </div>
+
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="/progress">
+                    <span class="bi bi-graph-up-nav-menu" aria-hidden="true"></span> Progress
+                </NavLink>
+            </div>
+
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="/profile">
+                    <span class="bi bi-person-fill-nav-menu" aria-hidden="true"></span> Profile
+                </NavLink>
+            </div>
+
+            <div class="nav-item px-3" style="margin-top: auto; padding-top: 20px;">
+                <button class="nav-link logout-btn" @onclick="OnLogoutClick">
+                    <span class="bi bi-box-arrow-right-nav-menu" aria-hidden="true"></span> Logout
+                </button>
+            </div>
+        }
+    </nav>
+</div>
+
+@code {
+    private string? currentUrl;
+    [Inject] private IJSRuntime? JSRuntime { get; set; }
+
+    protected override void OnInitialized()
+    {
+        currentUrl = NavigationManager.ToBaseRelativePath(NavigationManager.Uri);
+        NavigationManager.LocationChanged += OnLocationChanged;
+    }
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        currentUrl = NavigationManager.ToBaseRelativePath(e.Location);
+        InvokeAsync(StateHasChanged);
+    }
+
+    private async Task OnLogoutClick()
+    {
+        if (JSRuntime != null)
+        {
+            var confirmed = await JSRuntime.InvokeAsync<bool>("confirm", "Are you sure you want to log out?");
+            if (confirmed)
+            {
+                UserSession.Clear();
+                NavigationManager.NavigateTo("/");
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        NavigationManager.LocationChanged -= OnLocationChanged;
+    }
+}
+
+<style>
+    .logout-btn {
+        background: rgba(239, 68, 68, 0.1);
+        border: 1px solid rgba(239, 68, 68, 0.3);
+        color: #fca5a5;
+        text-align: left;
+        width: 100%;
+        padding: 0.75rem 1rem;
+        cursor: pointer;
+        transition: all 0.3s ease;
+        border-radius: 0.5rem;
+        font-weight: 500;
+        margin-top: 1rem;
+    }
+
+    .logout-btn:hover {
+        color: white;
+        background-color: #ef4444;
+        border-color: #ef4444;
+        transform: translateX(4px);
+    }
+
+    .nav-link {
+        transition: all 0.2s ease;
+        border-radius: 0.5rem;
+        margin: 0.25rem 0;
+    }
+
+    .nav-link:hover {
+        background-color: rgba(255, 255, 255, 0.1);
+        transform: translateX(4px);
+    }
+
+    .navbar-brand {
+        font-weight: 700;
+        font-size: 1.5rem;
+        background: linear-gradient(135deg, #fff 0%, #e0e7ff 100%);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        background-clip: text;
+    }
+</style>
+

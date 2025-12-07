@@ -1,0 +1,719 @@
+﻿@page "/home"
+@rendermode InteractiveServer
+@inject NavigationManager NavigationManager
+@inject UserSessionService UserSession
+@inject IJSRuntime JSRuntime
+@inject IDbContextFactory<ApplicationDbContext> DbContextFactory
+@using FitVerse.Data
+@using Microsoft.EntityFrameworkCore
+
+<PageTitle>Dashboard - FitVerse</PageTitle>
+
+<div class="dashboard-container">
+    <div class="dashboard-header">
+        <div>
+            <h1>Welcome back, @userName!</h1>
+            <p class="greeting">Let's continue your fitness journey today</p>
+        </div>
+        <div class="header-actions">
+            <button class="btn-change-password" @onclick="ShowChangePasswordModal">Change Password</button>
+            <button class="btn-delete-account" @onclick="ShowDeleteAccountModal">Delete Account</button>
+        </div>
+    </div>
+
+    <div class="stats-grid">
+        <div class="stat-card stat-workout">
+            <div class="stat-icon">💪</div>
+            <div class="stat-content">
+                <h3>Workout Streak</h3>
+                <p class="stat-value">7 days</p>
+                <p class="stat-label">Keep it up!</p>
+            </div>
+        </div>
+
+        <div class="stat-card stat-calories">
+            <div class="stat-icon">🔥</div>
+            <div class="stat-content">
+                <h3>Calories Burned</h3>
+                <p class="stat-value">1,800</p>
+                <p class="stat-label">This week</p>
+            </div>
+        </div>
+
+        <div class="stat-card stat-weight">
+            <div class="stat-icon">⚖️</div>
+            <div class="stat-content">
+                <h3>Current Weight</h3>
+                <p class="stat-value">68 kg</p>
+                <p class="stat-label">Goal: 60 kg</p>
+            </div>
+        </div>
+
+        <div class="stat-card stat-progress">
+            <div class="stat-icon">📈</div>
+            <div class="stat-content">
+                <h3>Progress</h3>
+                <p class="stat-value">75%</p>
+                <p class="stat-label">To your goal</p>
+            </div>
+        </div>
+    </div>
+
+    <div class="quick-actions">
+        <h2>Quick Actions</h2>
+        <div class="action-cards">
+            <div class="action-card" @onclick="NavigateToWorkout">
+                <div class="action-icon workout-icon">💪</div>
+                <h3>Start Workout</h3>
+                <p>View your workout plans</p>
+            </div>
+
+            <div class="action-card" @onclick="NavigateToDiet">
+                <div class="action-icon diet-icon">🥗</div>
+                <h3>Meal Plans</h3>
+                <p>Check your diet plans</p>
+            </div>
+
+            <div class="action-card" @onclick="NavigateToProgress">
+                <div class="action-icon progress-icon">📊</div>
+                <h3>Track Progress</h3>
+                <p>View your fitness stats</p>
+            </div>
+        </div>
+    </div>
+
+    <div class="today-tips">
+        <h2>💡 Today's Tip</h2>
+        <div class="tip-card">
+            <p>"Consistency is key! Even 15 minutes of exercise daily is better than an hour once a week. Keep moving forward!"</p>
+        </div>
+    </div>
+</div>
+
+@if (showChangePasswordModal)
+{
+    <div class="modal-backdrop">
+        <div class="modal-card">
+            <h3>Change Password</h3>
+            <p>Enter your current password and a new one to update your account.</p>
+
+            @if (!string.IsNullOrEmpty(changePasswordMessage))
+            {
+                <div class="alert @(changePasswordSuccess ? "alert-success" : "alert-danger")">@changePasswordMessage</div>
+            }
+
+            <input type="password" class="form-control" placeholder="Current Password" @bind="currentPassword" />
+            <input type="password" class="form-control" placeholder="New Password" @bind="newPassword" />
+            <input type="password" class="form-control" placeholder="Confirm Password" @bind="confirmPassword" />
+
+            <div class="modal-actions">
+                <button class="btn btn-secondary" @onclick="CloseChangePasswordModal">Cancel</button>
+                <button class="btn btn-primary" @onclick="OnChangePasswordAsync">Save</button>
+            </div>
+        </div>
+    </div>
+}
+
+@if (showDeleteAccountModal)
+{
+    <div class="modal-backdrop">
+        <div class="modal-card">
+            <h3>Delete Account</h3>
+            <p class="warning-text">⚠️ This action cannot be undone. All your data including workouts, diet plans, and progress will be permanently deleted.</p>
+
+            @if (!string.IsNullOrEmpty(deleteAccountMessage))
+            {
+                <div class="alert alert-danger">@deleteAccountMessage</div>
+            }
+
+            <p>To confirm, please enter your password:</p>
+            <input type="password" class="form-control" placeholder="Enter your password" @bind="deleteAccountPassword" />
+
+            <div class="modal-actions">
+                <button class="btn btn-secondary" @onclick="CloseDeleteAccountModal">Cancel</button>
+                <button class="btn btn-danger" @onclick="OnDeleteAccountAsync">Delete Account</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private string userName = "User";
+    private bool showChangePasswordModal = false;
+    private string currentPassword = "";
+    private string newPassword = "";
+    private string confirmPassword = "";
+    private string changePasswordMessage = "";
+    private bool changePasswordSuccess = false;
+    private bool showDeleteAccountModal = false;
+    private string deleteAccountPassword = "";
+    private string deleteAccountMessage = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadUserNameAsync();
+    }
+
+    private void NavigateToWorkout()
+    {
+        NavigationManager.NavigateTo("/workout");
+    }
+
+    private void NavigateToDiet()
+    {
+        NavigationManager.NavigateTo("/diet");
+    }
+
+    private void NavigateToProgress()
+    {
+        NavigationManager.NavigateTo("/progress");
+    }
+
+    private async Task LoadUserNameAsync()
+    {
+        var userId = UserSession.GetProperty<int?>("UserId");
+        if (userId == null)
+        {
+            userName = "User";
+            return;
+        }
+
+        try
+        {
+            await using var context = await DbContextFactory.CreateDbContextAsync();
+            var user = await context.AppUsers.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId.Value);
+            if (user != null)
+            {
+                userName = string.IsNullOrWhiteSpace(user.FullName)
+                    ? (!string.IsNullOrWhiteSpace(user.Username) ? user.Username : user.Email.Split('@')[0])
+                    : user.FullName;
+            }
+        }
+        catch
+        {
+            userName = "User";
+        }
+    }
+
+    private void ShowChangePasswordModal()
+    {
+        changePasswordMessage = "";
+        changePasswordSuccess = false;
+        currentPassword = newPassword = confirmPassword = "";
+        showChangePasswordModal = true;
+    }
+
+    private void CloseChangePasswordModal()
+    {
+        showChangePasswordModal = false;
+        currentPassword = newPassword = confirmPassword = "";
+        changePasswordMessage = "";
+        changePasswordSuccess = false;
+    }
+
+    private void ShowDeleteAccountModal()
+    {
+        deleteAccountMessage = "";
+        deleteAccountPassword = "";
+        showDeleteAccountModal = true;
+    }
+
+    private void CloseDeleteAccountModal()
+    {
+        showDeleteAccountModal = false;
+        deleteAccountPassword = "";
+        deleteAccountMessage = "";
+    }
+
+    private async Task OnDeleteAccountAsync()
+    {
+        deleteAccountMessage = "";
+
+        if (string.IsNullOrWhiteSpace(deleteAccountPassword))
+        {
+            deleteAccountMessage = "Please enter your password.";
+            return;
+        }
+
+        var userId = UserSession.GetProperty<int?>("UserId");
+        if (userId == null)
+        {
+            deleteAccountMessage = "No user session found. Please sign in again.";
+            return;
+        }
+
+        try
+        {
+            await using var context = await DbContextFactory.CreateDbContextAsync();
+            var user = await context.AppUsers.FirstOrDefaultAsync(u => u.Id == userId.Value);
+
+            if (user == null)
+            {
+                deleteAccountMessage = "Unable to load your profile.";
+                return;
+            }
+
+            if (!string.Equals(user.Password, deleteAccountPassword, StringComparison.Ordinal))
+            {
+                deleteAccountMessage = "Password is incorrect.";
+                return;
+            }
+
+            // Delete user's personal workouts
+            var personalWorkouts = await context.Workouts.Where(w => w.UserId == userId.Value).ToListAsync();
+            context.Workouts.RemoveRange(personalWorkouts);
+
+            // Delete user's personal diet plans
+            var personalDietPlans = await context.DietPlans.Where(d => d.UserId == userId.Value).ToListAsync();
+            context.DietPlans.RemoveRange(personalDietPlans);
+
+            // Delete user's progress entries
+            var userProgress = await context.UserProgress.Where(p => p.UserId == userId.Value).ToListAsync();
+            context.UserProgress.RemoveRange(userProgress);
+
+            // Delete the user account
+            context.AppUsers.Remove(user);
+            await context.SaveChangesAsync();
+
+            // Clear session and redirect to login
+            UserSession.Clear();
+            await JSRuntime.InvokeVoidAsync("alert", "Your account has been deleted. You will be redirected to the login page.");
+            NavigationManager.NavigateTo("/login", forceLoad: true);
+        }
+        catch (Exception ex)
+        {
+            deleteAccountMessage = $"Failed to delete account: {ex.Message}";
+        }
+    }
+
+    private async Task OnChangePasswordAsync()
+    {
+        changePasswordMessage = "";
+        changePasswordSuccess = false;
+
+        if (string.IsNullOrWhiteSpace(currentPassword) ||
+            string.IsNullOrWhiteSpace(newPassword) ||
+            string.IsNullOrWhiteSpace(confirmPassword))
+        {
+            changePasswordMessage = "All fields are required.";
+            return;
+        }
+
+        if (!string.Equals(newPassword, confirmPassword, StringComparison.Ordinal))
+        {
+            changePasswordMessage = "New passwords do not match.";
+            return;
+        }
+
+        var userId = UserSession.GetProperty<int?>("UserId");
+        if (userId == null)
+        {
+            changePasswordMessage = "No user session found. Please sign in again.";
+            return;
+        }
+
+        try
+        {
+            await using var context = await DbContextFactory.CreateDbContextAsync();
+            var user = await context.AppUsers.FirstOrDefaultAsync(u => u.Id == userId.Value);
+
+            if (user == null)
+            {
+                changePasswordMessage = "Unable to load your profile.";
+                return;
+            }
+
+            if (!string.Equals(user.Password, currentPassword, StringComparison.Ordinal))
+            {
+                changePasswordMessage = "Current password is incorrect.";
+                return;
+            }
+
+            user.Password = newPassword;
+            user.UpdatedAt = DateTime.UtcNow;
+            await context.SaveChangesAsync();
+
+            changePasswordSuccess = true;
+            changePasswordMessage = "Password updated successfully.";
+            CloseChangePasswordModal();
+            await JSRuntime.InvokeVoidAsync("alert", "Password updated.");
+        }
+        catch (Exception ex)
+        {
+            changePasswordMessage = $"Failed to update password: {ex.Message}";
+        }
+    }
+}
+
+<style>
+    .dashboard-container {
+        padding: 2rem;
+        max-width: 1400px;
+        margin: 0 auto;
+        background: linear-gradient(to bottom, #f9fafb 0%, #ffffff 100%);
+        min-height: 100vh;
+    }
+
+    .dashboard-header {
+        margin-bottom: 2.5rem;
+        animation: fadeIn 0.6s ease-out;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 1rem;
+        flex-wrap: wrap;
+    }
+
+    .header-actions {
+        display: flex;
+        gap: 0.75rem;
+        flex-wrap: wrap;
+    }
+
+    .btn-change-password {
+        border: 1px solid #d1d5db;
+        background: white;
+        color: #1f2937;
+        padding: 0.75rem 1.25rem;
+        border-radius: 0.75rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.2s ease;
+    }
+
+    .btn-change-password:hover {
+        border-color: #6366f1;
+        color: #4f46e5;
+        box-shadow: 0 5px 15px rgba(99, 102, 241, 0.15);
+    }
+
+    .btn-delete-account {
+        border: 1px solid #dc2626;
+        background: white;
+        color: #dc2626;
+        padding: 0.75rem 1.25rem;
+        border-radius: 0.75rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.2s ease;
+    }
+
+    .btn-delete-account:hover {
+        background: #dc2626;
+        color: white;
+        box-shadow: 0 5px 15px rgba(220, 38, 38, 0.3);
+    }
+
+    .dashboard-header h1 {
+        font-size: 2.5rem;
+        font-weight: 800;
+        background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        background-clip: text;
+        margin-bottom: 0.5rem;
+    }
+
+    .greeting {
+        font-size: 1.125rem;
+        color: #6b7280;
+        font-weight: 400;
+    }
+
+    .stats-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+        gap: 1.5rem;
+        margin-bottom: 3rem;
+    }
+
+    .stat-card {
+        background: white;
+        border-radius: 1.5rem;
+        padding: 2rem;
+        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+        display: flex;
+        align-items: center;
+        gap: 1.5rem;
+        transition: all 0.3s ease;
+        border: 1px solid rgba(0, 0, 0, 0.05);
+        position: relative;
+        overflow: hidden;
+    }
+
+    .stat-card::before {
+        content: '';
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 4px;
+        height: 100%;
+        transition: width 0.3s ease;
+    }
+
+    .stat-card:hover {
+        transform: translateY(-8px);
+        box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+    }
+
+    .stat-card:hover::before {
+        width: 100%;
+        opacity: 0.1;
+    }
+
+    .stat-icon {
+        font-size: 3.5rem;
+        filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.1));
+        animation: float 3s ease-in-out infinite;
+    }
+
+    @@keyframes float {
+        0%, 100% { transform: translateY(0); }
+        50% { transform: translateY(-10px); }
+    }
+
+    .stat-content {
+        flex: 1;
+    }
+
+    .stat-content h3 {
+        font-size: 0.875rem;
+        color: #6b7280;
+        margin: 0 0 0.5rem 0;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+    }
+
+    .stat-value {
+        font-size: 2rem;
+        font-weight: 700;
+        color: #1f2937;
+        margin: 0;
+        line-height: 1.2;
+    }
+
+    .stat-label {
+        font-size: 0.875rem;
+        color: #9ca3af;
+        margin: 0.5rem 0 0 0;
+    }
+
+    .stat-workout::before {
+        background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+    }
+
+    .stat-calories::before {
+        background: linear-gradient(135deg, #f97316 0%, #ea580c 100%);
+    }
+
+    .stat-weight::before {
+        background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+    }
+
+    .stat-progress::before {
+        background: linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%);
+    }
+
+    .quick-actions {
+        margin-bottom: 3rem;
+        animation: fadeIn 0.8s ease-out;
+    }
+
+    .quick-actions h2 {
+        font-size: 1.875rem;
+        font-weight: 700;
+        color: #1f2937;
+        margin-bottom: 1.5rem;
+    }
+
+    .action-cards {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+        gap: 1.5rem;
+    }
+
+    .action-card {
+        background: white;
+        border-radius: 1.5rem;
+        padding: 2.5rem;
+        text-align: center;
+        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+        cursor: pointer;
+        transition: all 0.3s ease;
+        border: 1px solid rgba(0, 0, 0, 0.05);
+        position: relative;
+        overflow: hidden;
+    }
+
+    .action-card::before {
+        content: '';
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: 4px;
+        background: linear-gradient(90deg, #6366f1 0%, #8b5cf6 100%);
+        transform: scaleX(0);
+        transition: transform 0.3s ease;
+    }
+
+    .action-card:hover {
+        transform: translateY(-8px) scale(1.02);
+        box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+    }
+
+    .action-card:hover::before {
+        transform: scaleX(1);
+    }
+
+    .action-icon {
+        font-size: 3.5rem;
+        margin-bottom: 1rem;
+        display: inline-block;
+        transition: transform 0.3s ease;
+    }
+
+    .action-card:hover .action-icon {
+        transform: scale(1.1) rotate(5deg);
+    }
+
+    .action-card h3 {
+        font-size: 1.25rem;
+        font-weight: 600;
+        color: #1f2937;
+        margin: 0 0 0.5rem 0;
+    }
+
+    .action-card p {
+        font-size: 0.875rem;
+        color: #6b7280;
+        margin: 0;
+    }
+
+    .today-tips {
+        margin-top: 3rem;
+        animation: fadeIn 1s ease-out;
+    }
+
+    .today-tips h2 {
+        font-size: 1.875rem;
+        font-weight: 700;
+        color: #1f2937;
+        margin-bottom: 1.5rem;
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+    }
+
+    .tip-card {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        border-radius: 1.5rem;
+        padding: 2rem;
+        color: white;
+        box-shadow: 0 20px 25px -5px rgba(102, 126, 234, 0.4), 0 10px 10px -5px rgba(102, 126, 234, 0.2);
+        position: relative;
+        overflow: hidden;
+    }
+
+    .tip-card::before {
+        content: '';
+        position: absolute;
+        top: -50%;
+        right: -50%;
+        width: 200%;
+        height: 200%;
+        background: radial-gradient(circle, rgba(255,255,255,0.1) 0%, transparent 70%);
+        animation: pulse 8s ease-in-out infinite;
+    }
+
+    .tip-card p {
+        font-size: 1.125rem;
+        line-height: 1.8;
+        margin: 0;
+        font-style: italic;
+        position: relative;
+        z-index: 1;
+    }
+
+    .modal-backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.6);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 1000;
+        padding: 1rem;
+    }
+
+    .modal-card {
+        background: white;
+        border-radius: 1rem;
+        padding: 2rem;
+        width: 100%;
+        max-width: 420px;
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+        box-shadow: 0 20px 40px rgba(0, 0, 0, 0.2);
+    }
+
+    .modal-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 1rem;
+    }
+
+    .alert {
+        padding: 1rem;
+        border-radius: 0.75rem;
+        font-size: 0.875rem;
+        margin: 0;
+    }
+
+    .alert-success {
+        background-color: #dcfce7;
+        color: #166534;
+        border: 1px solid #bbf7d0;
+    }
+
+    .alert-danger {
+        background-color: #fee2e2;
+        color: #991b1b;
+        border: 1px solid #fecaca;
+    }
+
+    .warning-text {
+        color: #dc2626;
+        font-weight: 600;
+        margin-bottom: 1rem;
+    }
+
+    .btn-danger {
+        background-color: #dc2626;
+        color: white;
+    }
+
+    .btn-danger:hover {
+        background-color: #b91c1c;
+    }
+
+    @@media (max-width: 768px) {
+        .dashboard-container {
+            padding: 1.5rem;
+        }
+
+        .dashboard-header h1 {
+            font-size: 2rem;
+        }
+
+        .stats-grid {
+            grid-template-columns: 1fr;
+        }
+
+        .action-cards {
+            grid-template-columns: 1fr;
+        }
+    }
+</style>
